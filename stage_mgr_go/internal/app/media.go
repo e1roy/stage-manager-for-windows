@@ -333,17 +333,25 @@ func (m *media) icon(w catalog.Window) *ui.Bitmap {
 		return b
 	}
 	var img *image.NRGBA
-	if w.Exe != "" {
+	// A packaged app, as Calculator or Photos, keeps its icon among its
+	// package's assets: its executable holds none, and the shell then draws
+	// the generic one for programs. Ask for what the Start menu and the
+	// taskbar show for the app instead. The frame of a suspended UWP app
+	// has no hosted process, so its ID is read off the window.
+	id := winapi.PackageAppID(w.PID)
+	if id == "" && w.Exe == "" {
+		id = winapi.WindowAppID(w.HWND)
+	}
+	if id != "" {
+		img = shellIcon(`shell:AppsFolder\` + id)
+	}
+	if img == nil && w.Exe != "" {
 		// The program's own icon, drawn from its largest image: the shell
 		// would put that of an app with no large one, as Q-Dir, small in
 		// the middle of a tile.
 		img = winapi.FileIcon(w.Exe, 256)
 		if img == nil {
-			if data, err := mygo.Shell.FileIcon(w.Exe, 256); err == nil {
-				if d, err := png.Decode(bytes.NewReader(data)); err == nil {
-					img = toNRGBA(d)
-				}
-			}
+			img = shellIcon(w.Exe)
 		}
 	}
 	if img == nil {
@@ -355,4 +363,18 @@ func (m *media) icon(w catalog.Window) *ui.Bitmap {
 	}
 	m.icons[iconKey(w)] = b
 	return b
+}
+
+// shellIcon returns the icon Explorer shows for a file or a shell item at
+// 256 pixels, or nil.
+func shellIcon(path string) *image.NRGBA {
+	data, err := mygo.Shell.FileIcon(path, 256)
+	if err != nil {
+		return nil
+	}
+	d, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil
+	}
+	return toNRGBA(d)
 }

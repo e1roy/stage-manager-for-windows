@@ -70,7 +70,7 @@ stage_mgr_go/
       minbutton.go    最小化按钮的低级鼠标钩子（独立线程，按下时用 WM_NCHITTEST 问是不是 HTMINBUTTON，是台前窗口就吞掉这次点击、只 post 回主线程）；也截任务栏上台前窗口的按钮（`SetTaskbarTargets`，按钮位置由 `app/peek.go: aimTaskbar` 用 UI Automation 提前列出）
       capture.go      PrintWindow 静帧、`CaptureScreen`（读 DWM 合成后的屏幕，舞台窗口列表取色用）；thumbnail.go 是 DWM 缩略图（自绘阴影、peek）
       taskbar.go      任务栏按钮（peek 用）；taskbarcorner.go 是 WindowsBuild / TaskbarCornerFree / IsTaskbar
-      process.go / version.go / locale.go；proxy.go 读注册表里的系统代理（SystemProxy）
+      process.go（含打包应用的 AppUserModelID：PackageAppID / WindowAppID，取 UWP 图标用）/ version.go / locale.go；proxy.go 读注册表里的系统代理（SystemProxy）
     catalog/   枚举/过滤应用窗口，识别所属应用（含 UWP 宿主），应用显示名；STAGEMANAGER_APP_FILTER 在这里生效
     parking/   停放/放回窗口 + 崩溃恢复日志（Park/Unpark/Rehome/Lift/Recover/CollectEscaped）
     stage/     纯逻辑：每台显示器的舞台、侧边栏分组与顺序（不认识窗口，有单测）；`Keep` 打开后侧边栏把舞台上的应用也列成一组，切换时没有卡片换位置（`AllStages`）
