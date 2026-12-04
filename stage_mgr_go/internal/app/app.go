@@ -151,6 +151,12 @@ type display struct {
 	// flashAt is when the overview's button was last clicked: the strip's
 	// panel and the corner button joined to it flash together.
 	flashAt time.Time
+	// pickedAt is when a click on a card last brought picked, its apps, to
+	// the stage, or zero when a switch since came some other way: while they
+	// are still the stage, within settings.StagedBack of it, a click on that
+	// card, now the stage's, brings back the stage before (backTo).
+	pickedAt time.Time
+	picked   []string
 }
 
 // App is Stage Manager.

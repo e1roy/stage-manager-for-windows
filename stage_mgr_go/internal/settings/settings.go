@@ -88,6 +88,11 @@ const (
 	// least a little there to be seen, and may be as opaque as any other.
 	MinStagedOpacity = 0.1
 	MaxStagedOpacity = 1
+	// A click on the stage's card brings back the stage before within up to
+	// half a minute of the switch: a look at another app takes seconds, and
+	// past that the user is at work there, and has forgotten the click that
+	// brought them.
+	MaxStagedBack = 30
 	// The button over a display's bottom-left corner is a taskbar's
 	// height, and as wide as the user wants; narrower than tall would
 	// crowd its mark.
@@ -207,6 +212,12 @@ type Settings struct {
 	AllStages     bool    `json:"allStages"`
 	StagedOpacity float64 `json:"stagedOpacity"`
 	StagedGray    float64 `json:"stagedGray"`
+	// StagedBack is how many seconds after a switch made from a card a click
+	// on that card, now the stage's, brings back the stage before: a quick
+	// look at another app is two clicks on one card, with the pointer left
+	// where it was. 0 turns it off, and the card only shakes, as it does
+	// once the time is up.
+	StagedBack float64 `json:"stagedBack"`
 	// Language of the words shown; Auto follows Windows.
 	Language i18n.Lang `json:"language,omitempty"`
 }
@@ -262,6 +273,7 @@ func Default() Settings {
 		MarkPrevious:       true,
 		StagedOpacity:      0.4,
 		StagedGray:         0.6,
+		StagedBack:         10,
 		// TortoiseSVN's and TortoiseGit's dialogs all come from these.
 		Companions: []string{"tortoiseproc", "tortoisegitproc"},
 		// File Explorer windows are most often used side by side, as
@@ -343,6 +355,11 @@ func (s Settings) Normalize() Settings {
 		s.StagedGray = Default().StagedGray
 	}
 	s.StagedGray = math.Round(min(max(s.StagedGray, 0), 1)*100) / 100
+	// 0 is off, so only what is no number is missing.
+	if math.IsNaN(s.StagedBack) {
+		s.StagedBack = Default().StagedBack
+	}
+	s.StagedBack = math.Round(min(max(s.StagedBack, 0), MaxStagedBack))
 	s.Accent = accent(s.Accent)
 	if !i18n.Known(s.Language) {
 		s.Language = i18n.Auto

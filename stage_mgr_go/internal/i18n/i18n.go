@@ -235,6 +235,11 @@ type Strings struct {
 	// keeps the cards in their places; its card shows with the Opacity above
 	// and Grayscale.
 	AllStages, Grayscale string
+	// StagedBack names how long after a switch from a card a click on that
+	// card brings back the stage before, which StagedBackDesc explains;
+	// Seconds writes the time, and StagedBackOff is none.
+	StagedBack, StagedBackDesc, StagedBackOff string
+	Seconds                                   string // %.0f: seconds
 
 	// The tray.
 	Settings, Restart, Quit string

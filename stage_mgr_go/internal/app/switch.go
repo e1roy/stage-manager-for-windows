@@ -345,6 +345,9 @@ type switchRequest struct {
 	// over by another that kept the window on the stage would send it to
 	// that old place the next time it left.
 	homes map[winapi.HWND]winapi.Rect
+	// picked is set for a switch asked for by a click on a card (pick):
+	// once it commits, a click on that card takes the user back (backTo).
+	picked bool
 }
 
 // inherit takes the homes of from, a request this one takes over from,
@@ -372,6 +375,13 @@ func (r *switchRequest) commit(now time.Time) {
 		r.d.model.Split(r.split)
 	}
 	r.d.model.Switch(r.next, now)
+	// Any other way to the stage, the taskbar, Alt+Tab or the wallpaper,
+	// ends the time a click on its card goes back: the user went on, not
+	// back, and the card, clicked, shakes.
+	r.d.pickedAt, r.d.picked = time.Time{}, nil
+	if r.picked {
+		r.d.pickedAt, r.d.picked = now, r.d.model.Stage()
+	}
 }
 
 // runQueued starts a switch asked for while one ran, if any: first that of
@@ -482,7 +492,39 @@ func (a *App) request(act action, d *display, s *set) {
 
 // pick puts the apps of a card on the stage, in place of those there.
 func (a *App) pick(d *display, s *set) {
-	a.switchStage(d, s.names(), s.front().HWND, true, false)
+	a.start(&switchRequest{d: d, next: s.names(), focus: s.front().HWND, activate: true, picked: true})
+}
+
+// backWithin is how long after a switch from a card a click on that card
+// brings back the stage before (settings.StagedBack), or 0 when it never
+// does: only a strip that lists the stage's card has it to click.
+func (a *App) backWithin() time.Duration {
+	if !a.settings.AllStages {
+		return 0
+	}
+	return time.Duration(a.settings.StagedBack * float64(time.Second))
+}
+
+// backTo is the card a click on the stage's card brings back, the stage
+// left for it, while that click goes back rather than shakes the card, or
+// nil.
+func (a *App) backTo(d *display, now time.Time) *set {
+	back := a.backWithin()
+	// The stage the click brought, still: not one the overview, a window
+	// dragged off the display or apps closing made since.
+	if back <= 0 || d.pickedAt.IsZero() || now.Sub(d.pickedAt) >= back || !slices.Equal(d.model.Stage(), d.picked) {
+		return nil
+	}
+	prev := d.model.Previous()
+	if len(prev) == 0 {
+		return nil
+	}
+	for _, s := range d.sets {
+		if !s.staged && slices.Contains(s.names(), prev[0]) {
+			return s
+		}
+	}
+	return nil
 }
 
 // requestOverview opens the overview of a display once the frame is

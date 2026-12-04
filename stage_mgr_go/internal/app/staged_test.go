@@ -551,3 +551,63 @@ func TestStagedCardShakesWhenThePointerComesOnIt(t *testing.T) {
 		t.Fatalf("requests %v", *got)
 	}
 }
+
+// For a while after a click on a card brought its apps to the stage, a click
+// on that card, now the stage's, brings back the stage before rather than
+// shakes it: a quick look at another app is two clicks on one card. A switch
+// come some other way, the time up, or the setting at 0 leaves the shake.
+func TestStagedCardGoesBack(t *testing.T) {
+	staged := func(picked bool) (*strip, *[]request, *ui.Tester) {
+		s, got, tt := testStrip(t)
+		s.a.settings.AllStages = true
+		d := s.d
+		// notes was the stage; the click on mail's card brings mail.
+		d.model.Keep(true)
+		d.model.Init("notes", tt.Now())
+		d.model.Strip([]string{"mail", "notes"})
+		(&switchRequest{d: d, next: []string{"mail"}, picked: picked}).commit(tt.Now())
+		d.sets[0].staged = true
+		tt.Frame()
+		return s, got, tt
+	}
+	click := func(s *strip, tt *ui.Tester) {
+		x, y := center(s.d.layout.cards[0])
+		tt.ClickAt(x, y)
+		tt.Frame()
+	}
+
+	s, got, tt := staged(true)
+	tt.Advance(time.Duration(s.a.settings.StagedBack*float64(time.Second)) - time.Second)
+	click(s, tt)
+	if len(*got) != 1 || (*got)[0] != (request{actPick, "notes"}) {
+		t.Fatalf("a click within the time asked for %v", *got)
+	}
+
+	s, got, tt = staged(true)
+	tt.Advance(time.Duration(s.a.settings.StagedBack * float64(time.Second)))
+	click(s, tt)
+	if len(*got) != 0 {
+		t.Fatalf("a click once the time was up asked for %v", *got)
+	}
+
+	s, got, tt = staged(false)
+	click(s, tt)
+	if len(*got) != 0 {
+		t.Fatalf("a click after a switch not from the card asked for %v", *got)
+	}
+
+	s, got, tt = staged(true)
+	s.a.settings.StagedBack = 0
+	click(s, tt)
+	if len(*got) != 0 {
+		t.Fatalf("a click with the setting off asked for %v", *got)
+	}
+
+	// The stage changed since, as the overview changes it: the click shakes.
+	s, got, tt = staged(true)
+	s.d.model.Switch([]string{"notes"}, tt.Now())
+	click(s, tt)
+	if len(*got) != 0 {
+		t.Fatalf("a click on a stage made since asked for %v", *got)
+	}
+}

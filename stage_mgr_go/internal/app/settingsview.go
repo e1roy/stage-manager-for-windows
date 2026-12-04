@@ -702,6 +702,17 @@ func (sw *settingsWindow) stripPane(c *ui.Context, f form, tr *i18n.Strings) {
 				sw.apply()
 			}
 		})
+		back := func(v float64) string {
+			if math.Round(v) == 0 {
+				return tr.StagedBackOff
+			}
+			return fmt.Sprintf(tr.Seconds, math.Round(v))
+		}
+		f.child(c, sw.s.AllStages, tr.StagedBack, tr.StagedBackDesc, func(f form) {
+			if f.slider(c, tr, &sw.s.StagedBack, 0, settings.MaxStagedBack, 0, def.StagedBack, back) {
+				sw.apply()
+			}
+		})
 	})
 }
 

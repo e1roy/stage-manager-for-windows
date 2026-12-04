@@ -146,6 +146,10 @@ var zhHans = Strings{
 	SendToStrip:      "收进侧边栏",
 	AllStages:        "侧边栏列出所有舞台，包括台前的",
 	Grayscale:        "灰度",
+	StagedBack:       "再点一次卡片回到上一个舞台",
+	StagedBackDesc:   "点卡片切换到某个舞台后，在这段时间内再点一次这张卡片，就回到上一个舞台，方便临时看一眼别的应用。关闭时，点击台前的卡片只会晃动。",
+	StagedBackOff:    "关闭",
+	Seconds:          "%.0f 秒",
 	MarkPrevious:     "用虚线框标出上一个舞台",
 	MarkPreviousDesc: "切换舞台后，刚离开舞台的那张卡片会套上虚线框。忙完别的再回来时，一眼就能看出之前在做什么。",
 

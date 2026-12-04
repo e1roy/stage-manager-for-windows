@@ -448,9 +448,20 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		motion.Enter = &enter
 	}
 	// The stage's own card, in a strip that lists every stage, is a ghost
-	// holding the stage's slot: nothing comes of a click on it.
-	cursor := ui.CursorPointer
+	// holding the stage's slot: nothing comes of a click on it, but for a
+	// while after the click on it that brought the stage, when the next
+	// takes the user back where they came from (backTo), as a look at
+	// another app is two clicks with the pointer left where it was.
+	var back *set
 	if g.staged {
+		if back = a.backTo(d, c.Now()); back != nil {
+			// A frame when the time is up, for the cursor to follow with the
+			// pointer resting where it clicked.
+			c.After(d.pickedAt.Add(a.backWithin()).Sub(c.Now()))
+		}
+	}
+	cursor := ui.CursorPointer
+	if g.staged && back == nil {
 		cursor = ui.CursorDefault
 	}
 	el := ui.Box(c.Key(g.key)).Absolute().Left(box.X).Top(box.Y).Size(box.W, box.H).
@@ -469,6 +480,9 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	if el.Clicked() && !st.moved {
 		debugf("card %q clicked", g.title())
 		switch {
+		case back != nil:
+			debugf("card %q clicked again: back to %q", g.title(), back.title())
+			a.request(actPick, d, back)
 		case g.staged:
 			// Nothing to switch to, and a click that does nothing looks like
 			// one that was missed: the card shakes its head, as the login
@@ -498,7 +512,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	// that it comes on it again: not within shakeGap of the last, or it would
 	// shake on forever at the card's edge.
 	over := hovered && !st.dragging
-	if g.staged && over && !st.over && c.Now().Sub(st.shook) > shakeGap {
+	if g.staged && back == nil && over && !st.over && c.Now().Sub(st.shook) > shakeGap {
 		el.Jump("shake", shakeSize)
 		st.shook = c.Now()
 	}

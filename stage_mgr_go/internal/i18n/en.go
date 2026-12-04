@@ -146,6 +146,10 @@ var en = Strings{
 	SendToStrip:      "Send to strip",
 	AllStages:        "List every stage in the strip, the current one too",
 	Grayscale:        "Grayscale",
+	StagedBack:       "Click its card again to go back",
+	StagedBackDesc:   "After you switch to a stage by clicking its card, clicking that card again within this time brings back the stage before, for a quick look at another app. Off, the card only shakes.",
+	StagedBackOff:    "Off",
+	Seconds:          "%.0f s",
 	MarkPrevious:     "Outline the previous stage",
 	MarkPreviousDesc: "After you switch stages, the card of the apps that just left the stage gets a dashed outline, so when you are done elsewhere you can see at a glance what you were in the middle of.",
 

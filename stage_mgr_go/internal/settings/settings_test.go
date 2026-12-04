@@ -247,6 +247,26 @@ func TestMarkPrevious(t *testing.T) {
 	}
 }
 
+func TestStagedBack(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	// Settings from before it was a setting go back within the default.
+	os.WriteFile(path, []byte(`{"width": 240}`), 0o644)
+	if got := NewStore(dir).Load().StagedBack; got != Default().StagedBack {
+		t.Fatalf("settings without stagedBack loaded %v", got)
+	}
+	// 0 turns it off, and stays so.
+	os.WriteFile(path, []byte(`{"stagedBack": 0}`), 0o644)
+	if got := NewStore(dir).Load().StagedBack; got != 0 {
+		t.Fatalf("stagedBack turned off loaded %v", got)
+	}
+	for in, want := range map[float64]float64{-3: 0, 4.4: 4, 99: MaxStagedBack} {
+		if got := (Settings{StagedBack: in}).Normalize().StagedBack; got != want {
+			t.Errorf("stagedBack %v normalized to %v, want %v", in, got, want)
+		}
+	}
+}
+
 func TestAccent(t *testing.T) {
 	for in, want := range map[string]string{
 		"":        AccentDefault, // settings from before the accent had a choice
