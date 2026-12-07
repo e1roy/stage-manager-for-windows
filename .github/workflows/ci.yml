@@ -1,14 +1,13 @@
 name: ci
 
 # Every push to main and every PR checks the code the way AGENTS.md asks, then
-# packages the app with `go tool mygo build` and keeps the exe and the installer
-# as artifacts of the run. Pushing a version tag (0.2.15, or v0.2.15) goes one
-# step further and publishes both as a release, named the way earlier releases
-# are: StageManagerForWindows.<version>.amd64.exe and
+# packages the app with `go tool mygo build` and keeps only the setup installer
+# as an artifact of the run. Pushing a version tag (0.2.15, or v0.2.15) goes one
+# step further and publishes that installer as
 # StageManagerForWindows.Setup.<version>.amd64.exe. Started by hand with
 # publish_tag set to a release that already exists, it builds the branch as it
-# is now and replaces that release's files, under the same version: no tag, and
-# no new release.
+# is now and replaces that release's installer, under the same version: no tag,
+# and no new release.
 
 on:
   push:
@@ -93,8 +92,8 @@ jobs:
       - name: Test
         run: go test ./...
 
-      # Writes build/windows-amd64/StageManagerForWindows.exe and, with NSIS
-      # downloaded by mygo, stagemanagerforwindows-setup-<version>-amd64.exe.
+      # Writes both the portable exe and, with NSIS downloaded by mygo,
+      # stagemanagerforwindows-setup-<version>-amd64.exe. CI keeps only the setup.
       - name: Package
         run: go tool mygo build
 
@@ -108,7 +107,6 @@ jobs:
         with:
           name: StageManagerForWindows-windows-amd64
           path: |
-            stage_mgr_go/build/windows-amd64/StageManagerForWindows.exe
             stage_mgr_go/build/windows-amd64/*-setup-*.exe
           if-no-files-found: error
 
@@ -132,7 +130,7 @@ jobs:
         with:
           path: assets
 
-      # mygo names its output after the app; releases name it after the version.
+      # mygo names its setup output after the app; releases name it after the version.
       # A tag names its own release; a manual run names the one it replaces.
       - name: Name the assets as earlier releases do
         shell: bash
@@ -140,7 +138,6 @@ jobs:
           tag="${{ inputs.publish_tag }}"
           [ -n "$tag" ] || tag="$GITHUB_REF_NAME"
           version="${tag#v}"
-          mv assets/StageManagerForWindows.exe "assets/StageManagerForWindows.${version}.amd64.exe"
           mv "assets/stagemanagerforwindows-setup-${version}-amd64.exe" \
              "assets/StageManagerForWindows.Setup.${version}.amd64.exe"
           {
@@ -158,6 +155,10 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            portable="StageManagerForWindows.${RELEASE_VERSION}.amd64.exe"
+            if gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' | grep -Fxq "$portable"; then
+              gh release delete-asset "$RELEASE_TAG" "$portable" --yes
+            fi
             gh release upload "$RELEASE_TAG" assets/*.exe --clobber
           elif [ -f "release-notes/${RELEASE_VERSION}.md" ]; then
             gh release create "$RELEASE_TAG" assets/*.exe \

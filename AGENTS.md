@@ -12,7 +12,7 @@ Stage Manager for Windows：在 Windows 10/11 上复刻 macOS“台前调度”�
 | --- | --- |
 | `stage_mgr_go/` | **唯一在维护的实现**。纯 Go + [MyGo](https://github.com/egoist/mygo)，无 cgo、无 WebView。 |
 | `StageManager/`、`installer/`、`start-stagebar.bat` | 旧的 C# WPF 版，已从工作区删除（git 中为 staged deletion）。不要复活，也不要照着它改。 |
-| `.github/workflows/ci.yml` | **Go 版的 CI**：push 到 `main`、PR、手动触发时跑 build / vet / `mygo vet` / test，再 `mygo build` 并把 exe 与安装包留成 artifact；**推版本 tag 时自动发 release**（见文末“打包”）。 |
+| `.github/workflows/ci.yml` | **Go 版的 CI**：push 到 `main`、PR、手动触发时跑 build / vet / `mygo vet` / test，再 `mygo build` 并只把安装包留成 artifact；**推版本 tag 时自动发 release，只发布安装包**（见文末“打包”）。 |
 | `.version`（根目录） | 一行版本号（如 `0.2.16`），运行中的应用靠读它的 raw 文件知道最新版本（`update.VersionURL`）。**每次发版必须和 `mygo.json` 的 `version` 一起改**，CI 会核对。 |
 | `release-notes/<版本>.md` | 该版本的发布说明，中英双语。有它 `gh release create --notes-file` 就用它，没有则由 CI 自动生成。 |
 | `README.md`、`README.zh-CN.md`（根目录） | 面向用户：功能、安装、用法、已知问题、致谢（英文/中文两版，改功能时要一起改）。构建、架构与调试在 `stage_mgr_go/README.md`。 |
@@ -178,7 +178,7 @@ git push origin 0.2.15
 
 **发版要同时改两处：`stage_mgr_go/mygo.json` 的 `version` 和根目录的 `.version`**（只有版本号一行，如 `0.2.15`），放在同一个提交里。应用检查更新读的是 `main` 上的 `.version`，所以它一到 `main` 用户就会看到“有新版本”，而安装包要等 CI 发完 release 才有。推荐顺序：先只推 tag（`git push origin 0.2.15`，这会带上它指向的提交，但不动 `main`），等 release 发出来，再 `git push origin main`。
 
-CI（`.github/workflows/ci.yml`）会 build / vet / test、`mygo build` 打包，再把两份产物按 `StageManagerForWindows.<版本>.amd64.exe` / `StageManagerForWindows.Setup.<版本>.amd64.exe` 命名，用 `release-notes/<版本>.md` 作说明发成 release。
+CI（`.github/workflows/ci.yml`）会 build / vet / test、`mygo build` 打包，再只把安装包按 `StageManagerForWindows.Setup.<版本>.amd64.exe` 命名，用 `release-notes/<版本>.md` 作说明发成 release；便携版不进入 artifact 或 release。
 
 - `.version`、`mygo.json` 的 `version` 和 tag 三者必须一致，否则 CI 直接失败（前两者每次 push 都核对，tag 只在推 tag 时核对）（`0.2.15` 和 `v0.2.15` 都认；已有 release 用的是不带 `v` 的）。
 - 没写 `release-notes/<版本>.md` 也能发，只是说明退化成 GitHub 自动生成的英文条目，发完手改一下即可。
