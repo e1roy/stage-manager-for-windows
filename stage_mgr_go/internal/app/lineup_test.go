@@ -177,7 +177,7 @@ func TestCardsSlideForLineup(t *testing.T) {
 		w := catalog.Window{HWND: winapi.HWND(10 + i), App: app, Frame: winapi.Rect{Right: 1600, Bottom: 1000}}
 		s.d.onStage = append(s.d.onStage, &group{app: app, name: app, windows: []catalog.Window{w}})
 	}
-	tt.Frame()
+	frame(tt)
 	shift := s.d.layout.cards[1].Y - was
 	if shift < 20 {
 		t.Fatalf("the cards moved %v for the list", shift)
@@ -225,7 +225,7 @@ func testLineup(t *testing.T) (*strip, *[]request, *ui.Tester) {
 		{app: "chrome", name: "Chrome", windows: []catalog.Window{win(20, "chrome", 1)}},
 	}
 	tt := ui.NewTester(s.view, 200, 900)
-	tt.Frame()
+	frame(tt)
 	return s, got, tt
 }
 
@@ -253,13 +253,13 @@ func TestLineupOrderStaysAsZChanges(t *testing.T) {
 	code := s.d.onStage[0]
 	code.windows[0], code.windows[1] = code.windows[1], code.windows[0]
 	code.windows[0].Z, code.windows[1].Z = 0, 2
-	tt.Frame()
+	frame(tt)
 	if want := []winapi.HWND{10, 11, 20}; !slices.Equal(s.line.order, want) {
 		t.Fatalf("order %v after the z-order changed", s.line.order)
 	}
 	// A new window of Code goes after its others, not to the end.
 	code.windows = append(code.windows, catalog.Window{HWND: 12, App: "code", Z: 3})
-	tt.Frame()
+	frame(tt)
 	if want := []winapi.HWND{10, 11, 12, 20}; !slices.Equal(s.line.order, want) {
 		t.Fatalf("order %v after a window opened", s.line.order)
 	}
@@ -268,7 +268,7 @@ func TestLineupOrderStaysAsZChanges(t *testing.T) {
 func TestLineupClickBringsForward(t *testing.T) {
 	s, got, tt := testLineup(t)
 	tile := s.testLineupLayout().tiles[2]
-	tt.ClickAt(center(tile))
+	tt.ClickAt(centerPt(tile))
 	tt.Frame()
 	if len(*got) != 1 || (*got)[0] != (request{actFront, "chrome"}) {
 		t.Fatalf("requests %v", *got)
@@ -278,7 +278,7 @@ func TestLineupClickBringsForward(t *testing.T) {
 func TestLineupMenu(t *testing.T) {
 	s, got, tt := testLineup(t)
 	tile := s.testLineupLayout().tiles[1]
-	tt.RightClickAt(center(tile))
+	tt.RightClickAt(centerPt(tile))
 	tt.Frame()
 	tr := s.a.tr()
 	if m := tt.Menu(); !slices.Contains(m, tr.BringToFront) || !slices.Contains(m, tr.SendToStrip) || !slices.Contains(m, tr.CloseWindow) {
@@ -287,7 +287,7 @@ func TestLineupMenu(t *testing.T) {
 	if err := tt.ChooseMenuItem(tr.SendToStrip); err != nil {
 		t.Fatal(err)
 	}
-	tt.Frame()
+	frame(tt)
 	if len(*got) != 1 || (*got)[0] != (request{actUnstage, "code"}) {
 		t.Fatalf("requests %v", *got)
 	}
@@ -296,14 +296,14 @@ func TestLineupMenu(t *testing.T) {
 func TestLineupCloseButton(t *testing.T) {
 	s, got, tt := testLineup(t)
 	tile := s.testLineupLayout().tiles[0]
-	tt.Move(center(tile))
+	tt.MoveTo(centerPt(tile))
 	tt.Frame()
 	tt.Frame()
 	// The button shows at the caption's end while the pointer is on the tile.
 	x, y := tile.X+tile.W-lineupInset-1-8, tile.Y+lineupCaption/2
-	tt.Move(x, y)
+	tt.MoveTo(ui.Point{X: x, Y: y})
 	tt.Frame()
-	tt.ClickAt(x, y)
+	tt.ClickAt(ui.Point{X: x, Y: y})
 	tt.Frame()
 	if len(*got) != 1 || (*got)[0] != (request{actClose, "code"}) {
 		t.Fatalf("requests %v", *got)
@@ -313,7 +313,7 @@ func TestLineupCloseButton(t *testing.T) {
 func TestLineupOff(t *testing.T) {
 	s, _, tt := testLineup(t)
 	s.a.settings.StageList = false
-	tt.Frame()
+	frame(tt)
 	if s.lineupHit.W != 0 || len(s.line.order) != 0 {
 		t.Fatalf("a list turned off shows at %v with %v", s.lineupHit, s.line.order)
 	}
@@ -333,15 +333,15 @@ func TestLineupCloseButtonLongTitle(t *testing.T) {
 			}
 		}
 		s.a.fg.prev = s.d.onStage[0].windows[0].HWND
-		tt.Frame()
+		frame(tt)
 		tile := s.testLineupLayout().tiles[i]
-		tt.Move(center(tile))
+		tt.MoveTo(centerPt(tile))
 		tt.Frame()
 		tt.Frame()
 		x, y := tile.X+tile.W-lineupInset-1-8, tile.Y+lineupCaption/2
-		tt.Move(x, y)
+		tt.MoveTo(ui.Point{X: x, Y: y})
 		tt.Frame()
-		tt.ClickAt(x, y)
+		tt.ClickAt(ui.Point{X: x, Y: y})
 		tt.Frame()
 		if len(*got) != 1 || (*got)[0] != (request{actClose, "code"}) {
 			t.Fatalf("tile %d: requests %v", i, *got)
@@ -352,7 +352,7 @@ func TestLineupCloseButtonLongTitle(t *testing.T) {
 func TestLineupHidesInOverview(t *testing.T) {
 	s, _, tt := testLineup(t)
 	s.d.inOverview = true
-	tt.Frame()
+	frame(tt)
 	if s.lineupHit.W != 0 {
 		t.Fatalf("the list shows at %v under the overview", s.lineupHit)
 	}

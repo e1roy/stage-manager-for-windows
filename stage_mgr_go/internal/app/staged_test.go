@@ -187,21 +187,21 @@ func TestRevealScrollsToTheLeavingCard(t *testing.T) {
 func TestStagedCardTakesNoClick(t *testing.T) {
 	s, got, tt := testStrip(t)
 	s.d.sets[0].staged = true
-	tt.Frame()
+	frame(tt)
 	x, y := center(s.d.layout.cards[0])
-	tt.ClickAt(x, y)
+	tt.ClickAt(ui.Point{X: x, Y: y})
 	tt.Frame()
 	if len(*got) != 0 {
 		t.Fatalf("a click on the stage's card asked for %v", *got)
 	}
-	tt.Move(x, y)
+	tt.MoveTo(ui.Point{X: x, Y: y})
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
 	if _, ok := tt.Find(s.a.tr().CloseWindow); ok {
 		t.Fatal("a close button on the stage's card")
 	}
-	tt.RightClickAt(x, y)
+	tt.RightClickAt(ui.Point{X: x, Y: y})
 	tt.Frame()
 	menu := tt.Menu()
 	if slices.Contains(menu, s.a.tr().PickStage) || slices.Contains(menu, s.a.tr().JoinStage) || !slices.Contains(menu, s.a.tr().CloseWindow) {
@@ -210,13 +210,13 @@ func TestStagedCardTakesNoClick(t *testing.T) {
 	if err := tt.ChooseMenuItem(s.a.tr().CloseWindow); err != nil {
 		t.Fatal(err)
 	}
-	tt.Frame()
+	frame(tt)
 	if len(*got) != 1 || (*got)[0] != (request{actClose, "mail"}) {
 		t.Fatalf("requests %v", *got)
 	}
 	// The others are as they were.
 	x, y = center(s.d.layout.cards[1])
-	tt.ClickAt(x, y)
+	tt.ClickAt(ui.Point{X: x, Y: y})
 	tt.Frame()
 	if len(*got) != 2 || (*got)[1] != (request{actPick, "notes"}) {
 		t.Fatalf("requests %v", *got)
@@ -228,20 +228,20 @@ func TestStagedCardTakesNoClick(t *testing.T) {
 func TestStagedCardOnlySorts(t *testing.T) {
 	s, got, tt := testStrip(t)
 	s.d.sets[0].staged = true
-	tt.Frame()
+	frame(tt)
 	x, y := center(s.d.layout.cards[0])
-	tt.Move(x, y)
+	tt.MoveTo(ui.Point{X: x, Y: y})
 	tt.Frame()
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	tt.Frame()
 	for i := 1; i <= 10; i++ {
-		tt.Move(x+float32(i)*25, y)
+		tt.MoveTo(ui.Point{X: x + float32(i)*25, Y: y})
 		tt.Frame()
 	}
 	if c := s.a.cardDrag; c == nil || c.aim == aimJoin || c.aim == aimMove || c.out {
 		t.Fatalf("dragged %+v", c)
 	}
-	tt.Release(x+250, y)
+	tt.Release(ui.Point{X: x + 250, Y: y})
 	tt.Frame()
 	if len(*got) != 0 {
 		t.Fatalf("requests %v", *got)
@@ -261,7 +261,7 @@ func TestStagedCardIsAGhost(t *testing.T) {
 	s.a.media.stills[1] = &still{card: bmp, fly: bmp}
 	s.a.media.stills[2] = &still{card: bmp, fly: bmp}
 	look := func(i int) color.RGBA {
-		tt.Frame()
+		frame(tt)
 		tt.Advance(2 * time.Second)
 		tt.Frame()
 		stack := s.d.sets[i].stack(s.d.layout.cards[i], false)
@@ -321,7 +321,7 @@ func TestStagedCardShakesWhenClicked(t *testing.T) {
 	s.d.sets[0].staged = true
 	stillRed(s)
 	s.a.settings.StagedOpacity, s.a.settings.StagedGray = 1, 0
-	tt.Frame()
+	frame(tt)
 	tt.Advance(time.Second)
 	tt.Frame()
 	front := s.d.sets[0].stack(s.d.layout.cards[0], false)[0]
@@ -341,10 +341,10 @@ func TestStagedCardShakesWhenClicked(t *testing.T) {
 		t.Fatal("no window on the stage's card")
 	}
 	x, cy := center(s.d.layout.cards[0])
-	tt.ClickAt(x, cy)
+	tt.ClickAt(ui.Point{X: x, Y: cy})
 	lo, hi := rest, rest
 	for i := 0; i < 40; i++ {
-		tt.Frame()
+		frame(tt)
 		e := edge()
 		lo, hi = min(lo, e), max(hi, e)
 		tt.Advance(16 * time.Millisecond)
@@ -365,7 +365,7 @@ func TestStagedCardShakesWhenClicked(t *testing.T) {
 	}
 	// A card that waits does not shake: it goes to the stage.
 	x, cy = center(s.d.layout.cards[1])
-	tt.ClickAt(x, cy)
+	tt.ClickAt(ui.Point{X: x, Y: cy})
 	tt.Frame()
 	if len(*got) != 1 || (*got)[0] != (request{actPick, "notes"}) {
 		t.Fatalf("requests %v", *got)
@@ -379,7 +379,7 @@ func TestStagedCardHasACheck(t *testing.T) {
 	s.a.settings.Tilt = 0
 	s.d.sets[0].staged = true
 	stillRed(s)
-	tt.Frame()
+	frame(tt)
 	tt.Advance(time.Second)
 	tt.Frame()
 	// How many pixels of the badge are green, and how many white, as the
@@ -409,7 +409,7 @@ func TestStagedCardHasACheck(t *testing.T) {
 		t.Fatalf("%d green and %d white pixels at the corner of a card that waits", green, white)
 	}
 	s.d.sets[0].staged = false
-	tt.Frame()
+	frame(tt)
 	tt.Advance(time.Second)
 	tt.Frame()
 	if green, _ := badge(0); green != 0 {
@@ -427,7 +427,7 @@ func TestStagedBadgeStaysRoundOnTheCorner(t *testing.T) {
 		}
 		s.d.sets[0].staged = true
 		stillRed(s)
-		tt.Frame()
+		frame(tt)
 		tt.Advance(2 * time.Second)
 		tt.Frame()
 		card := s.d.layout.cards[0]
@@ -482,7 +482,7 @@ func TestStagedCardShakesWhenThePointerComesOnIt(t *testing.T) {
 	s.d.sets[0].staged = true
 	stillRed(s)
 	s.a.settings.StagedOpacity, s.a.settings.StagedGray = 1, 0
-	tt.Frame()
+	frame(tt)
 	tt.Advance(time.Second)
 	tt.Frame()
 	edge, other := redEdge(s, tt, 0), redEdge(s, tt, 1)
@@ -491,7 +491,7 @@ func TestStagedCardShakesWhenThePointerComesOnIt(t *testing.T) {
 	swing := func() int {
 		lo, hi := rest, rest
 		for i := 0; i < 40; i++ {
-			tt.Frame()
+			frame(tt)
 			e := edge()
 			lo, hi = min(lo, e), max(hi, e)
 			tt.Advance(16 * time.Millisecond)
@@ -500,7 +500,7 @@ func TestStagedCardShakesWhenThePointerComesOnIt(t *testing.T) {
 	}
 	card := s.d.layout.cards[0]
 	x, y := center(card)
-	tt.Move(x, y)
+	tt.MoveTo(ui.Point{X: x, Y: y})
 	if n := swing(); n < 6 {
 		t.Fatalf("the card swung %d px as the pointer came on it", n)
 	}
@@ -513,21 +513,21 @@ func TestStagedCardShakesWhenThePointerComesOnIt(t *testing.T) {
 		t.Fatalf("the card shook %d px with the pointer at rest", n)
 	}
 	// Away and back, it shakes again.
-	tt.Move(float32(s.d.viewW)-4, y)
+	tt.MoveTo(ui.Point{X: float32(s.d.viewW) - 4, Y: y})
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
-	tt.Move(x, y)
+	tt.MoveTo(ui.Point{X: x, Y: y})
 	if n := swing(); n < 6 {
 		t.Fatalf("the card swung %d px as the pointer came back", n)
 	}
 	// At the card's edge, the shake takes it from under the pointer and
 	// brings it back: that is no new coming, or it would never stop.
-	tt.Move(float32(s.d.viewW)-4, y)
+	tt.MoveTo(ui.Point{X: float32(s.d.viewW) - 4, Y: y})
 	tt.Frame()
 	tt.Advance(2 * time.Second)
 	tt.Frame()
-	tt.Move(card.X+1, y)
+	tt.MoveTo(ui.Point{X: card.X + 1, Y: y})
 	swing()
 	tt.Advance(2 * time.Second)
 	tt.Frame()
@@ -539,9 +539,9 @@ func TestStagedCardShakesWhenThePointerComesOnIt(t *testing.T) {
 	}
 	// A card that waits has nothing to say: the pointer on it does not shake it.
 	x, y = center(s.d.layout.cards[1])
-	tt.Move(x, y)
+	tt.MoveTo(ui.Point{X: x, Y: y})
 	for i := 0; i < 40; i++ {
-		tt.Frame()
+		frame(tt)
 		if e := other(); e != restOther {
 			t.Fatalf("a card that waits moved from %d to %d", restOther, e)
 		}
@@ -563,16 +563,16 @@ func TestStagedCardGoesBack(t *testing.T) {
 		d := s.d
 		// notes was the stage; the click on mail's card brings mail.
 		d.model.Keep(true)
-		d.model.Init("notes", tt.Now())
+		d.model.Init("notes", s.v.c.Now())
 		d.model.Strip([]string{"mail", "notes"})
-		(&switchRequest{d: d, next: []string{"mail"}, picked: picked}).commit(tt.Now())
+		(&switchRequest{d: d, next: []string{"mail"}, picked: picked}).commit(s.v.c.Now())
 		d.sets[0].staged = true
-		tt.Frame()
+		frame(tt)
 		return s, got, tt
 	}
 	click := func(s *strip, tt *ui.Tester) {
 		x, y := center(s.d.layout.cards[0])
-		tt.ClickAt(x, y)
+		tt.ClickAt(ui.Point{X: x, Y: y})
 		tt.Frame()
 	}
 
@@ -605,7 +605,7 @@ func TestStagedCardGoesBack(t *testing.T) {
 
 	// The stage changed since, as the overview changes it: the click shakes.
 	s, got, tt = staged(true)
-	s.d.model.Switch([]string{"notes"}, tt.Now())
+	s.d.model.Switch([]string{"notes"}, s.v.c.Now())
 	click(s, tt)
 	if len(*got) != 0 {
 		t.Fatalf("a click on a stage made since asked for %v", *got)

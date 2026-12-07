@@ -145,7 +145,10 @@ var (
 func (s *strip) lineupView(l lineupLayout, ws []catalog.Window, dx float32) ui.Rect {
 	a, d := s.a, s.d
 	want := map[winapi.HWND]thumbAt{}
-	defer func() { s.placeThumbs(want, dx) }()
+	defer func() {
+		s.thumbWant = want
+		s.placeThumbs(want, dx)
+	}()
 	if l.box.W <= 0 || d.inOverview {
 		s.line.shown = false
 		return ui.Rect{}
@@ -187,26 +190,30 @@ func (s *strip) lineupView(l lineupLayout, ws []catalog.Window, dx float32) ui.R
 // less than half the gap on either side, and never reaches its neighbors.
 const lineupLift = 0.06
 
+// linePart keys a value a tile of the list animates, and the targets of
+// the tile (part "") and of its close button.
+type linePart struct {
+	h    winapi.HWND
+	part string
+}
+
 // lineTile draws the tile of the i-th of n windows of the list at r, its
 // picture to show at thumb, and handles its input. It returns how far it
 // has faded in, which its picture follows, and where the picture goes as
 // the tile grows under the pointer.
 func (s *strip) lineTile(w catalog.Window, name string, i, n int, r, thumb ui.Rect, active bool, accent style.Color) (float32, ui.Rect) {
-	a, d := s.a, s.d
+	a, d, v := s.a, s.d, s.v
 	tr := a.tr()
-	// TODO(mygo 1.0): .Left(r.X) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Top(r.Y) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	el := ui.Box().Key(w.HWND).Style(style.Position(style.Absolute), style.Left(r.X), style.Top(r.Y), style.Radius(8), style.Cursor(style.CursorPointer)).Size(r.W, r.H)
+	part := func(p string) linePart { return linePart{w.HWND, p} }
+	key := part("")
 	if !s.line.known[w.HWND] {
-		// TODO(mygo 1.0): animations keyed on an element are gone: Jump, Velocity and Settled are methods of the *ui.Animated made once (see docs/ui/migration.md#animation)
-		el.Jump("op", 0)
+		v.jump(part("op"), 0)
 	}
-	// TODO(mygo 1.0): animations keyed on an element are gone: make an animated value once (ui.AnimateTo, ui.Spring) or animate the element's style with ui.Animate(…)
-	op := el.AnimateTo("op", 1, fadeQuick)
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	hovered := el.Hovered()
-	hot := el.AnimateTo("hot", b2f(hovered), fadeQuick)
-	on := el.AnimateTo("on", b2f(active), fadeQuick)
+	op := v.to(part("op"), 1, fadeQuick)
+	// The close button is the tile's too.
+	hovered := v.hovered(key) || v.hovered(part("close"))
+	hot := v.to(part("hot"), b2f(hovered), fadeQuick)
+	on := v.to(part("on"), b2f(active), fadeQuick)
 	// The tile takes its window's color once it is known, fading into it;
 	// a window of none, or of none yet, keeps the plain one. The active
 	// tile's edge is the accent either way.
@@ -214,54 +221,45 @@ func (s *strip) lineTile(w catalog.Window, name string, i, n int, r, thumb ui.Re
 	if tint, ok := s.line.tints[w.HWND]; ok {
 		base, rim = tint.bg, tint.edge
 	}
-	base, rim = fadeColor(el, "bg", base), fadeColor(el, "edge", rim)
+	base, rim = v.fadeColor(part("bg"), base), v.fadeColor(part("edge"), rim)
 	bg := base.Mix(style.RGBA(255, 255, 255, float32(base.A)/255), 0.12*hot)
 	edge := rim.Mix(accent, on)
 	// The tile grows around its center, and DWM's picture, which is not
 	// drawn with it, is grown the same way; lifted, it casts a deeper
 	// shadow.
 	k := 1 + lineupLift*hot
-	// TODO(mygo 1.0): .Opacity is an attribute now: put s.Opacity(…) in the element's Style, given a signal or a function of the state
-	// TODO(mygo 1.0): transforms are attributes in 1.0 (s.X, s.Y, s.Scale, s.Rotate…, or s.Pose(s.Transform{…})), animated with ui.Animate(…); ui.Transforms([]s.Transform{…}) composes them in the order given, as the calls did
-	// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(…) in the element's Style, given a signal or a function of the state
-	// TODO(mygo 1.0): .Border is an attribute now: put s.Border(…) in the element's Style, given a signal or a function of the state
-	// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-	el.Background(bg).Border(1+on, edge).Shadow(0, 4+4*hot, 14+8*hot, 0, style.RGBA(0, 0, 0, 0.3+0.15*hot)).
-		Scale(k, k).Style(ui.LiveOpacity(op))
 	cx, cy := r.X+r.W/2, r.Y+r.H/2
-	lifted := ui.Rect{X: cx + (thumb.X-cx)*k, Y: cy + (thumb.Y-cy)*k, W: thumb.W * k, H: thumb.H * k}
+	lifted := grown(thumb, k, cx, cy)
 	title := w.Title
 	if title == "" {
 		title = name
 	}
-	// No tooltip: MyGo draws those in the window, where DWM's pictures
-	// would cover them. The caption shows the title, and assistive
-	// technology reads it whole.
-	el.Description(title)
 
 	// The menu and the close button act on this window, which a card's
 	// request takes as a set of its own.
 	one := func() *set {
 		return newSet([]*group{{app: w.App, windows: []catalog.Window{w}}})
 	}
-	el.OnClick(func() {
+	// It takes the pointer where it shows, grown.
+	t := v.target(key, grown(r, k, cx, cy))
+	t.cursor = style.CursorPointer
+	t.click = func(ui.Modifiers) {
 		debugf("lineup: %x %q clicked", w.HWND, title)
 		a.request(actFront, d, one())
-	})
-	el.ContextMenu(func(m *ui.Menu) {
-		if m.Item(tr.BringToFront).Chosen() {
-			a.request(actFront, d, one())
-		}
-		if m.Item(tr.SendToStrip).Chosen() {
-			a.request(actUnstage, d, one())
-		}
+	}
+	t.menu = func(m *ui.Menu) {
+		m.Item(tr.BringToFront).OnClick(func() { a.request(actFront, d, one()) })
+		m.Item(tr.SendToStrip).OnClick(func() { a.request(actUnstage, d, one()) })
 		m.Separator()
-		if m.Item(tr.CloseWindow).Chosen() {
-			a.request(actClose, d, one())
-		}
-	})
+		m.Item(tr.CloseWindow).OnClick(func() { a.request(actClose, d, one()) })
+	}
 
-	el.Children(func() {
+	// No tooltip: MyGo draws those in the window, where DWM's pictures
+	// would cover them. The caption shows the title, and assistive
+	// technology reads it whole.
+	ui.Box().Style(posRect(r), style.Radius(8), style.Background(bg), style.BorderWidth(1+on), style.BorderColor(edge),
+		style.Shadow(style.BoxShadow{Y: 4 + 4*hot, Blur: 14 + 8*hot, Color: style.RGBA(0, 0, 0, 0.3+0.15*hot)}),
+		style.Scale(k), style.Opacity(op)).Description(title).Children(func() {
 		// The caption: the window's place in the list, as 1/2, and its
 		// title, and while the pointer is on the tile, a button that closes
 		// the window. The button keeps to the caption's end, out of the
@@ -274,60 +272,49 @@ func (s *strip) lineTile(w catalog.Window, name string, i, n int, r, thumb ui.Re
 		if hovered {
 			titleW -= lineupCloseSize + 5
 		}
-		ui.Row().Style(style.Position(style.Absolute), style.Left(lineupInset+1), style.Top(0), style.Align(style.Center), style.Gap(5)).Size(row, lineupCaption).
-			Children(func() {
-				// TODO(mygo 1.0): .Background(style.RGBA(255, 255, 255, 0.14).Mix(accent, on)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Row().Size(placeW, 14).Style(style.NoShrink(true), style.Radius(4), style.Align(style.Center), style.Justify(style.Center), style.Background(style.RGBA(255, 255, 255, 0.14).Mix(accent, on))).Children(func() {
-					ui.Text(place).Style(style.FontSize(10), style.FontWeight(style.Bold), style.TextColor(white), style.MaxLines(1))
-				})
-				text := lineupMuted.Mix(white, max(on, hot))
-				// TODO(mygo 1.0): .TextColor(text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .MaxWidth(max(titleW, 0)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MaxWidth(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				t := ui.Text(title).Style(style.FontSize(11), style.TextColor(text), style.MaxLines(1), style.MaxWidth(max(titleW, 0)), style.Shrink(1))
-				if active {
-					// TODO(mygo 1.0): .Bold is an attribute now: put s.Bold(…) in the element's Style, given a signal or a function of the state
-					t.Bold()
-				}
+		ui.Row().Style(pos(lineupInset+1, 0, row, lineupCaption), style.Align(style.Center), style.Gap(5)).Children(func() {
+			ui.Row().Style(style.Width(placeW), style.Height(14), style.NoShrink(true), style.Radius(4),
+				style.Align(style.Center), style.Justify(style.Center),
+				style.Background(style.RGBA(255, 255, 255, 0.14).Mix(accent, on))).Children(func() {
+				ui.Text(place).Style(style.FontSize(10), style.FontWeight(style.Bold), style.TextColor(white), style.MaxLines(1))
 			})
+			weight := style.FontWeight(style.Regular)
+			if active {
+				weight = style.FontWeight(style.Bold)
+			}
+			ui.Text(title).Style(style.FontSize(11), style.TextColor(lineupMuted.Mix(white, max(on, hot))), style.MaxLines(1),
+				style.MaxWidth(max(titleW, 0)), style.Shrink(1), weight)
+		})
 		if hovered {
-			b := closeButton(lineupCloseSize, style.RGBA(255, 255, 255, 0.12), tr.CloseWindow, func() { a.request(actClose, d, one()) })
-			// TODO(mygo 1.0): .Top is an attribute now: put s.Top(…) in the element's Style, given a signal or a function of the state
-			// TODO(mygo 1.0): .Left is an attribute now: put s.Left(…) in the element's Style, given a signal or a function of the state
-			// TODO(mygo 1.0): .Absolute is an attribute now: put s.Absolute(…) in the element's Style, given a signal or a function of the state
-			b.Absolute().Left(r.W - lineupInset - 1 - lineupCloseSize).Top((lineupCaption - lineupCloseSize) / 2)
+			bx, by := r.W-lineupInset-1-lineupCloseSize, float32(lineupCaption-lineupCloseSize)/2
+			hit := grown(ui.Rect{X: r.X + bx, Y: r.Y + by, W: lineupCloseSize, H: lineupCloseSize}, k, cx, cy)
+			closeButton(v, part("close"), func() ui.Rect { return hit }, lineupCloseSize, style.RGBA(255, 255, 255, 0.12), tr.CloseWindow,
+				func() { a.request(actClose, d, one()) }, pos(bx, by, lineupCloseSize, lineupCloseSize))
 		}
 		// Under the picture, which covers it, the still the window last
 		// left, or its icon: what shows where DWM would not show it, and
 		// in the headless tests.
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if s.line.thumbs[w.HWND] == nil {
 			pic := thumb
 			pic.X -= r.X
 			pic.Y -= r.Y
 			if st := a.media.still(w.HWND); st != nil {
-				f := fitIn(pic, w.Aspect())
-				// TODO(mygo 1.0): .Left(f.X) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Top(f.Y) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Image(st.card).Fit(ui.FillBox).Style(style.Position(style.Absolute), style.Left(f.X), style.Top(f.Y), style.Radius(3)).Size(f.W, f.H)
+				ui.Image(st.card).Fit(ui.FillBox).Style(posRect(fitIn(pic, w.Aspect())), style.Radius(3))
 			} else if icon := a.media.cachedIcon(w); icon != nil {
 				sz := min(pic.H*0.6, 28)
-				// TODO(mygo 1.0): .Left(pic.X + (pic.W-sz)/2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Top(pic.Y + (pic.H-sz)/2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Image(icon).Style(style.Position(style.Absolute), style.Left(pic.X+(pic.W-sz)/2), style.Top(pic.Y+(pic.H-sz)/2), style.Opacity(0.8)).Size(sz, sz)
+				ui.Image(icon).Style(pos(pic.X+(pic.W-sz)/2, pic.Y+(pic.H-sz)/2, sz, sz), style.Opacity(0.8))
 			}
 		}
 		// The app's icon, in the tile's outer bottom corner as on the
 		// cards: the bottom-left, or the bottom-right in a strip on the
 		// right. The picture's area keeps clear of it (layoutLineup), since
 		// DWM would draw the picture over it.
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if icon := a.media.cachedIcon(w); icon != nil {
 			x := float32(lineupInset)
 			if s.right() {
 				x = r.W - lineupInset - lineupIcon
 			}
-			// TODO(mygo 1.0): .Top(r.H - lineupInset - lineupIcon) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Image(icon).Key("icon").Style(style.Position(style.Absolute), style.Left(x), style.Top(r.H-lineupInset-lineupIcon)).Size(lineupIcon, lineupIcon)
+			ui.Image(icon).Style(pos(x, r.H-lineupInset-lineupIcon, lineupIcon, lineupIcon))
 		}
 	})
 	return op, lifted
@@ -338,45 +325,39 @@ func (s *strip) lineTile(w catalog.Window, name string, i, n int, r, thumb ui.Re
 const lineupCloseSize = 16
 
 // closeButton draws a round button that closes windows, size DIPs across,
-// rest its color until the pointer is on it, when it turns red, for the
-// caller to place.
-func closeButton(size float32, rest style.Color, tip string, close func()) ui.Element {
-	b := ui.Box().Key("close").Size(size, size).Style(style.Radius(size/2), style.Cursor(style.CursorPointer)).Label(tip)
-	// TODO(mygo 1.0): animations keyed on an element are gone: make an animated value once (ui.AnimateTo, ui.Spring) or animate the element's style with ui.Animate(…)
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	hot := b.AnimateTo("hot", b2f(b.Hovered()), fadeQuick)
-	// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-	b.Background(rest.Mix(style.RGBA(232, 17, 35, 0.95), hot))
-	b.OnClick(func() {
-		close()
-	})
-	b.Draw(func(p *ui.Painter, r ui.Rect) {
-		k := r.W * 0.3
-		x0, y0, x1, y1 := r.X+k, r.Y+k, r.X+r.W-k, r.Y+r.H-k
-		p.StrokePath(new(ui.Path).MoveTo(x0, y0).LineTo(x1, y1).MoveTo(x1, y0).LineTo(x0, y1), 1.4, white)
-	})
-	return b
+// rest its color until the pointer is on it, when it turns red, placed by
+// at. It takes the pointer as the target key of v where hit says, in DIPs
+// of the window, or not at all for a nil hit, as it fades away.
+func closeButton(v *surface, key any, hit func() ui.Rect, size float32, rest style.Color, tip string, close func(), at style.Attr) {
+	if hit != nil {
+		t := v.target(key, ui.Rect{})
+		t.place = hit
+		t.cursor = style.CursorPointer
+		t.click = func(ui.Modifiers) { close() }
+	}
+	// Its red has a key of its own: the caller may fade the button in by
+	// key, which heads elsewhere while the pointer is beside it.
+	hot := v.to(keyPart{key, "hot"}, b2f(v.hovered(key)), fadeQuick)
+	ui.Box().Style(at, style.Radius(size/2), style.Background(rest.Mix(style.RGBA(232, 17, 35, 0.95), hot))).Label(tip).
+		Draw(func(p *ui.Painter, r ui.Rect) {
+			k := r.W * 0.3
+			x0, y0, x1, y1 := r.X+k, r.Y+k, r.X+r.W-k, r.Y+r.H-k
+			p.StrokePath(new(ui.Path).MoveTo(x0, y0).LineTo(x1, y1).MoveTo(x1, y0).LineTo(x0, y1), 1.4, white)
+		})
 }
 
 // lineMore draws the line that counts the windows the list has no room
 // for; a click spreads out every window of the display.
 func (s *strip) lineMore(r ui.Rect, n int) {
-	// TODO(mygo 1.0): .Left(r.X) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Top(r.Y) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	el := ui.Row().Key("more").Style(style.Position(style.Absolute), style.Left(r.X), style.Top(r.Y), style.Radius(8), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Size(r.W, r.H)
-
-	// TODO(mygo 1.0): animations keyed on an element are gone: make an animated value once (ui.AnimateTo, ui.Spring) or animate the element's style with ui.Animate(…)
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	hot := el.AnimateTo("hot", b2f(el.Hovered()), fadeQuick)
-	// TODO(mygo 1.0): .Border is an attribute now: put s.Border(…) in the element's Style, given a signal or a function of the state
-	// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-	el.Background(lineupTile.Mix(lineupTileHot, hot)).Border(1, lineupEdge)
-	el.OnClick(func() {
-		s.a.requestOverview(s.d)
-	})
-	el.Children(func() {
-		// TODO(mygo 1.0): .TextColor(lineupMuted.Mix(white, hot)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Textf(s.a.tr().StageListMore, n).Style(style.FontSize(11), style.TextColor(lineupMuted.Mix(white, hot)), style.MaxLines(1))
+	v := s.v
+	const key = "lineup.more"
+	t := v.target(key, r)
+	t.cursor = style.CursorPointer
+	t.click = func(ui.Modifiers) { s.a.requestOverview(s.d) }
+	hot := v.to(key, b2f(v.hovered(key)), fadeQuick)
+	ui.Row().Style(posRect(r), style.Radius(8), style.Align(style.Center), style.Justify(style.Center),
+		style.Background(lineupTile.Mix(lineupTileHot, hot)), style.BorderWidth(1), style.BorderColor(lineupEdge)).Children(func() {
+		ui.Text(fmt.Sprintf(s.a.tr().StageListMore, n)).Style(style.FontSize(11), style.TextColor(lineupMuted.Mix(white, hot)), style.MaxLines(1))
 	})
 }
 
@@ -426,7 +407,7 @@ func (s *strip) placeThumbs(want map[winapi.HWND]thumbAt, dx float32) {
 			th = &lineThumb{t: t}
 			s.line.thumbs[h] = th
 			// The still or icon under it goes in the next frame.
-			s.win.Invalidate()
+			s.redrawFront()
 		}
 		// The window's visible frame, without the borders it resizes by,
 		// which are see-through.
@@ -485,7 +466,7 @@ func (s *strip) sampleTints() {
 		s.line.wake = after(soonest.Sub(now)+10*time.Millisecond, func() {
 			s.line.wake = nil
 			if s.win != nil {
-				s.win.Invalidate()
+				s.redrawFront()
 			}
 		})
 	}
@@ -544,19 +525,20 @@ func (s *strip) sampleTints() {
 				debugf("lineup %s: tints %d", s.d.mon.Device, len(s.line.tints))
 			}
 			// Again, for those due, or the wake for the next.
-			s.win.Invalidate()
+			s.redrawFront()
 		})
 	}()
 }
 
 // fadeColor returns a color that goes to c, under key, as a tile's color
 // changes.
-func fadeColor(el ui.Element, key string, c style.Color) style.Color {
-	a := ui.Animation{Duration: tintFade}
-	r := el.AnimateTo(key+"r", float32(c.R), a)
-	g := el.AnimateTo(key+"g", float32(c.G), a)
-	b := el.AnimateTo(key+"b", float32(c.B), a)
-	al := el.AnimateTo(key+"a", float32(c.A), a)
+func (v *surface) fadeColor(key linePart, c style.Color) style.Color {
+	a := ui.Animation{Duration: tintFade, NonMotion: true}
+	part := func(p string) linePart { return linePart{key.h, key.part + p} }
+	r := v.to(part("r"), float32(c.R), a)
+	g := v.to(part("g"), float32(c.G), a)
+	b := v.to(part("b"), float32(c.B), a)
+	al := v.to(part("a"), float32(c.A), a)
 	u8 := func(v float32) uint8 { return uint8(min(max(v+0.5, 0), 255)) }
 	return style.RGBA(u8(r), u8(g), u8(b), float32(u8(al))/255)
 }

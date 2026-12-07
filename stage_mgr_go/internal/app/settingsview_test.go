@@ -1,0 +1,263 @@
+package app
+
+import (
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/e1roy/stage_manager_for_windows/internal/i18n"
+	"github.com/e1roy/stage_manager_for_windows/internal/settings"
+	"github.com/e1roy/stage_manager_for_windows/internal/update"
+	"github.com/egoist/mygo/ui"
+)
+
+// settingsTester opens the settings window on pane tab, in English, over
+// an App that takes what the window applies as it is: applySettings would
+// place the strips, refresh the real windows and write the file.
+func settingsTester(t *testing.T, tab int) (*settingsWindow, *ui.Tester) {
+	t.Helper()
+	a := &App{settings: settings.Default(), media: newMedia(), ready: true}
+	a.act = func(action, *display, *set) {}
+	a.settings.Language = i18n.English
+	sw := newSettingsWindow(a)
+	sw.save = func(s settings.Settings) { a.settings = s.Normalize().Clone() }
+	sw.tab.Set(tab)
+	tt := ui.NewTester(sw.view, 760, 1000)
+	t.Cleanup(func() {
+		if u := tt.Untracked(); len(u) > 0 {
+			t.Errorf("signals read once, never followed: %v", u)
+		}
+	})
+	return sw, tt
+}
+
+// made returns how many elements fn made: the whole pane made anew is
+// hundreds.
+func made(tt *ui.Tester, fn func()) int {
+	before := tt.Stats().Made
+	fn()
+	tt.Frame()
+	return tt.Stats().Made - before
+}
+
+// A switch turned from the keyboard keeps the focus, as the pane is not
+// made anew under it, and the rows that need it follow it at once: the
+// regression of the pane remade on every change.
+func TestSettingsSwitchKeepsFocus(t *testing.T) {
+	sw, tt := settingsTester(t, 2)
+	tr := sw.a.tr()
+	// Tab comes to the switch, as one who uses the keyboard gets there: its
+	// row's title shows the same words and takes no focus.
+	for i := 0; i < 40 && !tt.Focused(tr.HideInactive); i++ {
+		tt.Key(0, ui.KeyTab)
+	}
+	if !tt.Focused(tr.HideInactive) {
+		t.Fatal("Tab does not come to the switch")
+	}
+	child := func() ui.AccessInfo {
+		info, ok := tt.AccessByRole(ui.RoleSwitch, tr.ClickDesktop)
+		if !ok {
+			t.Fatalf("no switch %q", tr.ClickDesktop)
+		}
+		return info
+	}
+	if child().Disabled {
+		t.Fatal("a row under a switch that is on is disabled")
+	}
+	for _, on := range []bool{false, true} {
+		n := made(tt, func() { tt.Key(0, ui.KeySpace) })
+		if sw.a.settings.HideInactive != on {
+			t.Fatalf("HideInactive is %v, not %v", sw.a.settings.HideInactive, on)
+		}
+		if !tt.Focused(tr.HideInactive) {
+			t.Fatalf("the switch lost the focus as it turned %v", on)
+		}
+		if child().Disabled == on {
+			t.Fatalf("the row under the switch turned %v is disabled: %v", on, !on)
+		}
+		if n > 20 {
+			t.Fatalf("turning a switch made %d elements: the pane was made anew", n)
+		}
+	}
+}
+
+// While the switch a row needs is off, its tip says why it does nothing,
+// and goes back to what it does as the switch turns on.
+func TestSettingsChildTip(t *testing.T) {
+	sw, tt := settingsTester(t, 2)
+	tr := sw.a.tr()
+	// The pointer rests on the info mark after the row's title.
+	tip := func() {
+		tt.MoveTo(ui.Point{X: 1, Y: 1})
+		tt.Advance(time.Second)
+		r, ok := tt.Find(tr.ClickDesktop)
+		if !ok {
+			t.Fatalf("no row %q", tr.ClickDesktop)
+		}
+		tt.MoveTo(ui.Point{X: r.X + r.W + 6 + 8, Y: r.Y + r.H/2})
+		tt.Advance(time.Second)
+	}
+	tip()
+	if !tt.HasText(tr.ClickDesktopDesc) || tt.HasText(tr.ClickDesktopNeedsHide) {
+		t.Fatal("the row's tip does not say what it does")
+	}
+	if err := tt.Click(tr.HideInactive); err != nil {
+		t.Fatal(err)
+	}
+	tip()
+	if !tt.HasText(tr.ClickDesktopNeedsHide) || tt.HasText(tr.ClickDesktopDesc) {
+		t.Fatal("the row's tip does not say it needs windows hidden")
+	}
+}
+
+// The strip's ghost rows are disabled until the stage's own card is shown,
+// and follow its switch, clicked, without the pane made anew.
+func TestSettingsChildSliders(t *testing.T) {
+	sw, tt := settingsTester(t, 1)
+	tr := sw.a.tr()
+	sliders := func() (n, off int) {
+		for _, info := range tt.AccessAll() {
+			if info.Role == ui.RoleSlider {
+				n++
+				if info.Disabled {
+					off++
+				}
+			}
+		}
+		return n, off
+	}
+	all, off := sliders()
+	if off != 3 {
+		t.Fatalf("%d of %d sliders disabled, not the stage card's 3", off, all)
+	}
+	n := made(tt, func() {
+		if err := tt.Click(tr.AllStages); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if !sw.a.settings.AllStages {
+		t.Fatal("the switch did not turn the setting on")
+	}
+	if _, off := sliders(); off != 0 {
+		t.Fatalf("%d sliders still disabled", off)
+	}
+	if n > 20 {
+		t.Fatalf("turning a switch made %d elements: the pane was made anew", n)
+	}
+}
+
+// A segmented control moved by the arrow keys keeps the focus, and the
+// setting follows.
+func TestSettingsSegmentedKeepsFocus(t *testing.T) {
+	sw, tt := settingsTester(t, 1)
+	tr := sw.a.tr()
+	if err := tt.Focus(tr.Fixed); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyRight)
+	tt.Frame()
+	if sw.a.settings.Mode != settings.Floating {
+		t.Fatalf("mode %v, not floating", sw.a.settings.Mode)
+	}
+	if !tt.Focused(tr.Floating) {
+		t.Fatal("the segmented control lost the focus")
+	}
+}
+
+// The sidebar still changes panes, each made as it shows.
+func TestSettingsTabs(t *testing.T) {
+	sw, tt := settingsTester(t, 0)
+	tr := sw.a.tr()
+	if err := tt.Click(paneNames[2](tr)); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if sw.tab.Peek() != 2 || !tt.HasText(tr.HideInactive) {
+		t.Fatal("the stage pane did not show")
+	}
+	if err := tt.Click(paneNames[aboutTab](tr)); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if tt.HasText(tr.HideInactive) || !tt.HasText(tr.CheckUpdates) {
+		t.Fatal("the about pane did not take the stage pane's place")
+	}
+}
+
+// Another language makes the window anew in its words.
+func TestSettingsLanguage(t *testing.T) {
+	sw, tt := settingsTester(t, 0)
+	tr := sw.a.tr()
+	if err := tt.Click(tr.Language); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click(i18n.SimplifiedChinese.Name()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if sw.a.settings.Language != i18n.SimplifiedChinese {
+		t.Fatalf("language %q", sw.a.settings.Language)
+	}
+	zh := i18n.For(i18n.SimplifiedChinese)
+	for _, s := range []string{zh.TabGeneral, zh.TabAbout, zh.Language, zh.Displays} {
+		if !tt.HasText(s) {
+			t.Errorf("no %q in the new language", s)
+		}
+	}
+	if tt.HasText(tr.TabAbout) {
+		t.Error("the sidebar still has the old language's names")
+	}
+}
+
+// A check for updates coming back shows its release on the about pane,
+// and the red dot, which the setting that turns checks off takes away.
+func TestSettingsRelease(t *testing.T) {
+	sw, tt := settingsTester(t, aboutTab)
+	tr := sw.a.tr()
+	line := fmt.Sprintf(tr.LatestVersion, "9.9.9")
+	if tt.HasText(line) {
+		t.Fatal("a release shows before any check")
+	}
+	sw.a.latest = update.Release{Version: "9.9.9", URL: update.ReleasesURL}
+	sw.a.published = sw.a.latest
+	sw.redraw()
+	tt.Frame()
+	if !tt.HasText(line) || !tt.HasText(tr.Download) {
+		t.Fatal("the release found does not show")
+	}
+	if err := tt.Click(tr.CheckUpdates); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if sw.a.settings.CheckUpdates || tt.HasText(line) {
+		t.Fatal("the release still shows with checks off")
+	}
+	if !tt.Focused(tr.CheckUpdates) && !tt.HasText(tr.CheckUpdates) {
+		t.Fatal("the switch went")
+	}
+}
+
+// Removing an app from a list remakes the list's rows alone, and the app
+// is gone from the settings.
+func TestSettingsListRemove(t *testing.T) {
+	sw, tt := settingsTester(t, 0)
+	sw.a.settings.Companions = []string{"notepad", "mspaint"}
+	sw.load()
+	sw.tab.Set(4)
+	tt.Frame()
+	if !tt.HasText("notepad") || !tt.HasText("mspaint") {
+		t.Fatal("the companions do not show")
+	}
+	if err := tt.Click(sw.a.tr().Remove); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !slices.Equal(sw.a.settings.Companions, []string{"mspaint"}) {
+		t.Fatalf("companions %v", sw.a.settings.Companions)
+	}
+	if tt.HasText("notepad") || !tt.HasText("mspaint") {
+		t.Fatal("the list does not show what is left")
+	}
+}

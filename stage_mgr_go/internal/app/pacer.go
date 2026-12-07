@@ -15,7 +15,7 @@ import (
 // for once DWM has composed the last one (DwmFlush), as MyGo itself paces
 // the frames it draws in memory. The windows that animate over a whole
 // display, the flight layers and the overview, ask for their frames here
-// rather than with Context.AnimationFrame.
+// rather than as their drawing asks.
 type pacer struct{ waiting bool }
 
 const (
@@ -26,9 +26,9 @@ const (
 	paceMax = 40 * time.Millisecond
 )
 
-// frame has win draw a frame after DWM's next composition pass, unless
+// frame has redraw draw a frame after DWM's next composition pass, unless
 // one is already on its way.
-func (p *pacer) frame(win *mygo.Window) {
+func (p *pacer) frame(redraw func()) {
 	if p.waiting {
 		return
 	}
@@ -49,7 +49,7 @@ func (p *pacer) frame(win *mygo.Window) {
 		}
 		mygo.RunOnMain(func() {
 			p.waiting = false
-			win.Invalidate()
+			redraw()
 		})
 	}()
 }

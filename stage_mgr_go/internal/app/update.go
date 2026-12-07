@@ -133,7 +133,7 @@ func (a *App) unchecked() bool {
 
 func (a *App) redrawSettings() {
 	if a.settingsUI != nil {
-		a.settingsUI.win.Invalidate()
+		a.settingsUI.redraw()
 	}
 }
 

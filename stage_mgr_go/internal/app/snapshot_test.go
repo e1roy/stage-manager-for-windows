@@ -69,19 +69,16 @@ func TestSnapshots(t *testing.T) {
 	d.strip = s
 	a.displays = []*display{d}
 
-	shoot := func(name string, view func(*ui.Context), w, h int, setup func(*ui.Tester)) {
+	shoot := func(name string, view func(), w, h int, setup func(*ui.Tester)) {
 		tt := ui.NewTester(func() {
 			// The wallpaper behind the transparent strip and overview. The
 			// settings window has a background of its own.
-			c := ui.Current()
 			if strings.HasPrefix(name, "strip") || strings.HasPrefix(name, "overview") {
-				// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
-				w, h := c.Size()
-				ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Background(style.Hex("#4a6178"))).Size(w, h)
+				ui.Box().Style(fillWindow, style.Background(style.Hex("#4a6178")))
 			}
 			view()
-		}, w, h)
-		tt.Frame()
+		}, float32(w), float32(h))
+		frame(tt)
 		if setup != nil {
 			setup(tt)
 		}
@@ -99,7 +96,7 @@ func TestSnapshots(t *testing.T) {
 	shoot("strip.png", s.view, 220, 1000, nil)
 	shoot("strip-hover.png", s.view, 220, 1000, func(tt *ui.Tester) {
 		x, y := center(d.layout.cards[1])
-		tt.Move(x, y)
+		tt.MoveTo(ui.Point{X: x, Y: y})
 	})
 	// Back from 画图 to Notepad, the card of 画图 is marked as the stage
 	// last left.
@@ -125,9 +122,11 @@ func TestSnapshots(t *testing.T) {
 	d.sets[0].staged, a.settings.AllStages = false, false
 	// The badge of the stage's card as it is, and larger to see how it is made.
 	shoot("badge-large.png", func() {
-		ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Background(style.Hex("#4a6178"))).Size(300, 130)
+		ui.Box().Style(pos(0, 0, 300, 130), style.Background(style.Hex("#4a6178")))
 		for _, r := range []ui.Rect{{X: 20, Y: 17, W: 96, H: 96}, {X: 150, Y: 49, W: 32, H: 32}, {X: 210, Y: 54, W: 22, H: 22}, {X: 250, Y: 59, W: 12, H: 12}} {
-			ui.Box().Key(r.X).Style(style.Position(style.Absolute), style.Left(0), style.Top(0)).Size(300, 130).PassThrough(true).Children(func() { stageBadge(r, 1, 0) })
+			ui.Box().Key(r.X).Style(pos(0, 0, 300, 130)).PassThrough(true).Children(func() {
+				stageBadge(r, func() style.Transform { return style.Transform{Scale: 1, Perspective: badgePerspective} })
+			})
 		}
 	}, 300, 130, nil)
 	// The same strip on the right of its display, its mirror image.
@@ -135,12 +134,12 @@ func TestSnapshots(t *testing.T) {
 	shoot("strip-right.png", s.view, 220, 1000, nil)
 	shoot("strip-right-hover.png", s.view, 220, 1000, func(tt *ui.Tester) {
 		x, y := center(d.layout.cards[1])
-		tt.Move(x, y)
+		tt.MoveTo(ui.Point{X: x, Y: y})
 	})
 	a.settings.Sides = nil
 	// The pointer near the bottom brings up the overview's panel.
 	shoot("strip-footer-hover.png", s.view, 220, 1000, func(tt *ui.Tester) {
-		tt.Move(center(footerButton(220, 1000, a.panel(), false)))
+		tt.MoveTo(centerPt(footerButton(220, 1000, a.panel(), false)))
 	})
 	// On its way in, the pointer still some way off.
 	s.near = panelNearness((panelReach + panelFull) / 2)
@@ -149,25 +148,25 @@ func TestSnapshots(t *testing.T) {
 	// Pressed, it lights up.
 	shoot("strip-footer-pressed.png", s.view, 220, 1000, func(tt *ui.Tester) {
 		x, y := center(footerButton(220, 1000, a.panel(), false))
-		tt.Move(x, y)
+		tt.MoveTo(ui.Point{X: x, Y: y})
 		tt.Frame()
-		tt.Press(x, y)
+		tt.Press(ui.Point{X: x, Y: y}, 0)
 	})
 	// Under the pointer, the panel outlines in the accent the settings
 	// choose, or in the plain edge once it is turned off.
 	a.settings.Accent = "#bf5af2"
 	shoot("strip-footer-accent.png", s.view, 220, 1000, func(tt *ui.Tester) {
-		tt.Move(center(footerButton(220, 1000, a.panel(), false)))
+		tt.MoveTo(centerPt(footerButton(220, 1000, a.panel(), false)))
 	})
 	a.settings.Accent = settings.AccentNone
 	shoot("strip-footer-plain.png", s.view, 220, 1000, func(tt *ui.Tester) {
-		tt.Move(center(footerButton(220, 1000, a.panel(), false)))
+		tt.MoveTo(centerPt(footerButton(220, 1000, a.panel(), false)))
 	})
 	a.settings.Accent = settings.Default().Accent
 	// A narrower, thinner panel, as the settings may size it.
 	a.settings.PanelWidth, a.settings.PanelHeight = 0.5, 20
 	shoot("strip-footer-small.png", s.view, 220, 1000, func(tt *ui.Tester) {
-		tt.Move(center(footerButton(220, 1000, a.panel(), false)))
+		tt.MoveTo(centerPt(footerButton(220, 1000, a.panel(), false)))
 	})
 	a.settings.PanelWidth, a.settings.PanelHeight = settings.Default().PanelWidth, settings.Default().PanelHeight
 	// A stage of several windows lists them at the top of the strip. DWM
@@ -213,7 +212,7 @@ func TestSnapshots(t *testing.T) {
 	a.fg.prev = stage[0].windows[1].HWND
 	shoot("strip-lineup.png", s.view, 220, 1000, nil)
 	shoot("strip-lineup-hover.png", s.view, 220, 1000, func(tt *ui.Tester) {
-		tt.Move(center(layoutLineup(3, 220, 1000, false).tiles[2]))
+		tt.MoveTo(centerPt(layoutLineup(3, 220, 1000, false).tiles[2]))
 	})
 	a.settings.Sides = map[string]settings.Side{d.mon.Device: settings.Right}
 	shoot("strip-lineup-right.png", s.view, 220, 1000, nil)
@@ -254,7 +253,7 @@ func TestSnapshots(t *testing.T) {
 	}
 	shoot("overview.png", o.view, 2560, 1392, func(tt *ui.Tester) {
 		x, y, w, h := o.local(o.tiles[2].slot)
-		tt.Move(x+w/2, y+h/2)
+		tt.MoveTo(ui.Point{X: x + w/2, Y: y + h/2})
 	})
 	// The mark in the hot corner, over a dark and a light taskbar: on the
 	// pointer's approach, under it, and pressed.
@@ -268,24 +267,24 @@ func TestSnapshots(t *testing.T) {
 		corner := func(name string, near float32, setup func(*ui.Tester)) {
 			hint.near = near
 			shoot(fmt.Sprintf("corner-%s-%s.png", theme, name), func() {
-				ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Background(style.Hex(bar))).Size(hotCorner, hotCorner)
+				ui.Box().Style(pos(0, 0, hotCorner, hotCorner), style.Background(style.Hex(bar)))
 				hint.view()
 			}, hotCorner, hotCorner, setup)
 		}
 		corner("near", 0.5, nil)
-		corner("hover", 1, func(tt *ui.Tester) { tt.Move(24, 24) })
+		corner("hover", 1, func(tt *ui.Tester) { tt.MoveTo(ui.Point{X: 24, Y: 24}) })
 		corner("pressed", 1, func(tt *ui.Tester) {
-			tt.Move(24, 24)
+			tt.MoveTo(ui.Point{X: 24, Y: 24})
 			tt.Frame()
-			tt.Press(24, 24)
+			tt.Press(ui.Point{X: 24, Y: 24}, 0)
 		})
 		// As wide as the settings may make it, under the pointer.
 		const wide = 200
 		hint.near = 1
 		shoot(fmt.Sprintf("corner-%s-wide.png", theme), func() {
-			ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Background(style.Hex(bar))).Size(wide, hotCorner)
+			ui.Box().Style(pos(0, 0, wide, hotCorner), style.Background(style.Hex(bar)))
 			hint.view()
-		}, wide, hotCorner, func(tt *ui.Tester) { tt.Move(wide/2, hotCorner/2) })
+		}, wide, hotCorner, func(tt *ui.Tester) { tt.MoveTo(ui.Point{X: wide / 2, Y: hotCorner / 2}) })
 	}
 	// Joined to the strip's panel above it, the corner button makes one
 	// button with it, lit as one: the bottom of the strip, the corner
@@ -296,9 +295,9 @@ func TestSnapshots(t *testing.T) {
 	s.rect = winapi.Rect{Right: 220, Bottom: 1000}
 	s.joined = true
 	joint := func(name string, setup func(*ui.Tester)) {
-		run := func(view func(*ui.Context), w, h int, setup func(*ui.Tester)) image.Image {
-			tt := ui.NewTester(view, w, h)
-			tt.Frame()
+		run := func(view func(), w, h int, setup func(*ui.Tester)) image.Image {
+			tt := ui.NewTester(view, float32(w), float32(h))
+			frame(tt)
 			if setup != nil {
 				setup(tt)
 			}
@@ -309,15 +308,12 @@ func TestSnapshots(t *testing.T) {
 			return tt.Image()
 		}
 		top := run(func() {
-			c := ui.Current()
-			// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
-			w, h := c.Size()
-			ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Background(style.Hex("#4a6178"))).Size(w, h)
+			ui.Box().Style(fillWindow, style.Background(style.Hex("#4a6178")))
 			s.view()
 		}, 220, 1000, setup)
 		bw := int(math.Ceil(float64(s.jointWidth())))
 		below := run(func() {
-			ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Background(style.Hex("#1c1c1c"))).Size(float32(bw), hotCorner)
+			ui.Box().Style(pos(0, 0, float32(bw), hotCorner), style.Background(style.Hex("#1c1c1c")))
 			hint.view()
 		}, bw, hotCorner, nil)
 		const crop = 160
@@ -360,29 +356,28 @@ func TestSnapshots(t *testing.T) {
 		}
 	}
 	s.glass.bmp = ui.NewBitmap(frostImage(behind, image.Rect(0, 112, 200, 248), glassSigma(a.settings.PanelBlur, 1)))
-	joint("joint-hover.png", func(tt *ui.Tester) { tt.Move(at.X+at.W/2, at.Y+at.H/2) })
+	joint("joint-hover.png", func(tt *ui.Tester) { tt.MoveTo(ui.Point{X: at.X + at.W/2, Y: at.Y + at.H/2}) })
 	s.near = 1
 	joint("joint-near.png", nil)
 	joint("joint-pressed.png", func(tt *ui.Tester) {
-		tt.Move(at.X+at.W/2, at.Y+at.H/2)
+		tt.MoveTo(ui.Point{X: at.X + at.W/2, Y: at.Y + at.H/2})
 		tt.Frame()
-		tt.Press(at.X+at.W/2, at.Y+at.H/2)
+		tt.Press(ui.Point{X: at.X + at.W/2, Y: at.Y + at.H/2}, 0)
 	})
 	s.near, s.joined, a.hint, s.glass = 0, false, nil, glass{}
 	s.footHover, s.footPress = false, false
 	// One companion has a window open, and shows as its app.
 	a.settings.Companions = []string{"tortoiseproc", "notepad", `d:\tools\paint.exe`}
-	sw := &settingsWindow{a: a}
-	sw.load()
+	sw := newSettingsWindow(a)
 	dark := func() {
-		c := ui.Current()
-		c.SetTheme(ui.DarkTheme())
 		sw.view()
+		_, th := settingsThemes()
+		ui.Current().SetTheme(th)
 	}
 	for _, l := range i18n.Langs {
 		a.settings.Language = l
 		for i := range settingsIcons {
-			sw.tab = i
+			sw.tab.Set(i)
 			shoot(fmt.Sprintf("settings-%s-%d.png", l, i), sw.view, 760, 1000, nil)
 			if l == i18n.SimplifiedChinese {
 				shoot(fmt.Sprintf("settings-dark-%d.png", i), dark, 760, 1000, nil)
@@ -390,14 +385,14 @@ func TestSnapshots(t *testing.T) {
 		}
 	}
 	a.settings.Language = i18n.SimplifiedChinese
-	sw.tab = 1
+	sw.tab.Set(1)
 	shoot("settings-wide.png", sw.view, 1100, 600, nil)
 	// Too narrow for the sidebar's names, it keeps their icons.
 	shoot("settings-narrow.png", sw.view, 600, 800, nil)
 	// The pointer resting on the info mark after a title shows its tip.
 	tipAt := func(tt *ui.Tester) {
 		if r, ok := tt.Find(a.tr().CardsAt); ok {
-			tt.Move(r.X+r.W+6+8, r.Y+r.H/2)
+			tt.MoveTo(ui.Point{X: r.X + r.W + 6 + 8, Y: r.Y + r.H/2})
 		}
 	}
 	shoot("settings-tip.png", sw.view, 760, 1000, tipAt)
@@ -406,7 +401,7 @@ func TestSnapshots(t *testing.T) {
 	// what each of its choices means, the one chosen in the accent.
 	shoot("settings-tip-mode.png", sw.view, 760, 1000, func(tt *ui.Tester) {
 		if r, ok := tt.Find(a.tr().Mode); ok {
-			tt.Move(r.X+r.W/2, r.Y+r.H/2)
+			tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 		}
 	})
 	// A newer release puts a red dot on the about pane's icon, and its
@@ -414,17 +409,17 @@ func TestSnapshots(t *testing.T) {
 	a.latest = update.Release{Version: "9.9.9", URL: update.ReleasesURL}
 	a.published = a.latest
 	for _, i := range []int{0, aboutTab} {
-		sw.tab = i
+		sw.tab.Set(i)
 		shoot(fmt.Sprintf("settings-update-%d.png", i), sw.view, 760, 1000, nil)
 		shoot(fmt.Sprintf("settings-update-dark-%d.png", i), dark, 760, 1000, nil)
 	}
 	a.latest = update.Release{}
 	// Up to date, the pane still says which version is the latest.
-	sw.tab = aboutTab
+	sw.tab.Set(aboutTab)
 	shoot("settings-update-current.png", sw.view, 760, 1000, nil)
 	// Without a network, the pane says it could not tell.
 	a.checkFailed = true
-	sw.tab = aboutTab
+	sw.tab.Set(aboutTab)
 	shoot("settings-update-failed.png", sw.view, 760, 1000, nil)
 	a.checkFailed = false
 	// The tray icon with the dot, as the tray shows it.

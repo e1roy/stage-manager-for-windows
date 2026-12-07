@@ -963,7 +963,7 @@ func (a *App) covered(d *display) bool {
 func (a *App) redraw() {
 	for _, d := range a.displays {
 		if d.strip != nil {
-			d.strip.win.Invalidate()
+			d.strip.redraw()
 		}
 	}
 }
@@ -1028,7 +1028,7 @@ func (a *App) applySettings(s settings.Settings) {
 	// costs nothing.
 	a.redraw()
 	if a.hint != nil && a.hint.visible {
-		a.hint.win.Invalidate()
+		a.hint.redraw()
 	}
 	// The panel's glass blurs what it last caught behind it again.
 	if old.PanelBlur != s.PanelBlur {

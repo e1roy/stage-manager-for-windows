@@ -19,24 +19,42 @@ import (
 
 // settingsWindow edits a copy of the settings and applies every change at
 // once, as Windows' own Settings does.
+//
+// A pane is made once, as it is shown, and stays while its settings
+// change: what in it follows a setting, as the rows a switch turns on, the
+// tip that says which choice is chosen, or a list that gains an app, binds
+// that setting's signal (mirror), so that a switch turned from the keyboard
+// keeps the focus, and the pointer its hover, as in any other window. The
+// panes are made anew (remake) only where everything in them changes: the
+// settings replaced from elsewhere (load), or another language.
 type settingsWindow struct {
-	a       *App
-	win     *mygo.Window
-	s       settings.Settings
-	mode    int
-	quality int
-	// tab is the pane shown, an index into settingsIcons.
-	tab int
-	// tilt is the tilt as its slider sets it, which slides between the
-	// whole steps of the setting. The other sliders set their settings
-	// in s, which apply rounds as the settings keep them.
-	tilt  float64
-	login bool
+	a   *App
+	win *mygo.Window
+	c   *ui.Context
+	s   settings.Settings
+	// tab is the pane shown, an index into settingsIcons, and scrolls
+	// where each pane was left, kept as the pane is made anew.
+	tab     *ui.Signal[int]
+	scrolls [len(paneNames)]*ui.ScrollState
+	// tick makes the panes anew (remake).
+	tick *ui.Signal[uint64]
+	// news wakes what shows the app's own state rather than the settings:
+	// the check for updates, which comes back while the window is open
+	// (redraw).
+	news *ui.Signal[uint64]
+	// mirrors are the signals of what the panes show of the copy of the
+	// settings, by what each mirrors (mirrorOf), brought up to date as the
+	// copy changes (sync). They outlive the panes, which bind them anew as
+	// they are made.
+	mirrors map[any]mirrored
+	// save hands the copy to the app: App.applySettings, which reaches the
+	// system, placing the strips and writing the file; tests keep it to
+	// the App instead.
+	save  func(settings.Settings)
+	login *ui.Signal[bool]
 	icon0 *ui.Bitmap
 	// fileIcons are the icons of the companions listed by path, by path.
 	fileIcons map[string]*ui.Bitmap
-	// notice is shown as a toast in the next frame.
-	notice string
 
 	widthTimer *time.Timer
 }
@@ -52,11 +70,7 @@ func (a *App) openSettings() {
 		winapi.Activate(winapi.HWND(sw.win.NativeHandle()))
 		return
 	}
-	sw := &settingsWindow{a: a}
-	sw.load()
-	if a.trayIcon != nil {
-		sw.icon0, _ = ui.DecodeBitmap(a.trayIcon)
-	}
+	sw := newSettingsWindow(a)
 	sw.win = mygo.NewWindow(mygo.WindowOptions{
 		Title:     a.tr().SettingsTitle,
 		Width:     760,
@@ -85,18 +99,87 @@ func (a *App) openSettings() {
 	winapi.Activate(winapi.HWND(sw.win.NativeHandle()))
 	go func() {
 		on := mygo.App.OpenAtLogin()
-		sw.win.Update(func() { sw.login = on })
+		sw.win.Update(func() { sw.login.Set(on) })
 	}()
 }
 
+func newSettingsWindow(a *App) *settingsWindow {
+	sw := &settingsWindow{a: a, tab: ui.NewSignal(0), tick: ui.NewSignal(uint64(0)), news: ui.NewSignal(uint64(0)),
+		mirrors: map[any]mirrored{}, save: a.applySettings, login: ui.NewSignal(false)}
+	sw.load()
+	if a.trayIcon != nil {
+		sw.icon0, _ = ui.DecodeBitmap(a.trayIcon)
+	}
+	return sw
+}
+
+// load takes a copy of the settings, as they changed elsewhere, and shows
+// it. Anything may have changed, a list as well as a switch, so the panes
+// are made anew rather than followed piece by piece.
 func (sw *settingsWindow) load() {
 	sw.s = sw.a.settings.Clone()
-	sw.mode = 0
-	if sw.s.Mode == settings.Floating {
-		sw.mode = 1
+	sw.sync()
+	sw.remake()
+}
+
+// bump wakes what follows the counter c, in the next frame: at once
+// without a window, as in tests, and through the window's Update with one,
+// which wakes it to draw also from a timer or a goroutine's post.
+func (sw *settingsWindow) bump(c *ui.Signal[uint64]) {
+	if sw.win == nil {
+		c.Set(c.Peek() + 1)
+		return
 	}
-	sw.quality = slices.Index(qualities, sw.s.Quality)
-	sw.tilt = float64(sw.s.Tilt)
+	sw.win.Update(func() { c.Set(c.Peek() + 1) })
+}
+
+// remake makes the panes anew from the copy of the settings, in the next
+// frame.
+func (sw *settingsWindow) remake() { sw.bump(sw.tick) }
+
+// redraw shows again what the window shows of the app beside the settings,
+// in the next frame: the check for updates (update.go), the red dot of a
+// newer release. It leaves the panes as they are.
+func (sw *settingsWindow) redraw() { sw.bump(sw.news) }
+
+// mirrored is a signal of something of the copy of the settings, which
+// sync sets from the copy.
+type mirrored interface{ sync() }
+
+type bound[T comparable] struct {
+	sig *ui.Signal[T]
+	get func() T
+}
+
+func (m bound[T]) sync() { m.sig.Set(m.get()) }
+
+// mirrorOf returns the signal of what get reads of the copy of the
+// settings, made as it is first asked for by key: a field's address, or a
+// name for what is read from a map or a list. A control bound to it and
+// rows that depend on it change together, and with it alone.
+func mirrorOf[T comparable](sw *settingsWindow, key any, get func() T) *ui.Signal[T] {
+	if m, ok := sw.mirrors[key].(bound[T]); ok {
+		return m.sig
+	}
+	m := bound[T]{ui.NewSignal(get()), get}
+	sw.mirrors[key] = m
+	return m.sig
+}
+
+// flag is the signal of the switch setting *v, a field of sw.s.
+func (sw *settingsWindow) flag(v *bool) *ui.Signal[bool] {
+	return mirrorOf(sw, v, func() bool { return *v })
+}
+
+// sync sets the mirrors from the copy of the settings, which applying it
+// may have changed, as Normalize does, and wakes what shows the app's
+// state too: whether updates are checked is a setting. A Set that changes
+// nothing wakes nothing, so a slider's every step costs only the compares.
+func (sw *settingsWindow) sync() {
+	for _, m := range sw.mirrors {
+		m.sync()
+	}
+	sw.news.Set(sw.news.Peek() + 1)
 }
 
 // percent labels a share as a percentage.
@@ -140,9 +223,14 @@ var qualities = []settings.Quality{settings.Low, settings.Medium, settings.High}
 
 const repo = update.Repo
 
+// apply applies the copy of the settings, and shows what follows from it
+// through the mirrors, leaving the pane as it is: the control just used
+// keeps the focus and the pointer's hover, and a slider being dragged is
+// not made anew under the pointer.
 func (sw *settingsWindow) apply() {
-	sw.a.applySettings(sw.s)
+	sw.save(sw.s)
 	sw.s = sw.a.settings.Clone()
+	sw.sync()
 }
 
 // The icons of the panes, beside their names in the window's sidebar as
@@ -155,6 +243,16 @@ var settingsIcons = []*ui.SVG{
 	lineIcon(`<rect x="3" y="4" width="8" height="7" rx="1.5"/><rect x="13" y="4" width="8" height="7" rx="1.5"/><rect x="3" y="13" width="8" height="7" rx="1.5"/><rect x="13" y="13" width="8" height="7" rx="1.5"/>`),
 	lineIcon(`<path d="M15 9V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h4"/><rect x="9" y="9" width="12" height="12" rx="2"/>`),
 	lineIcon(`<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5v.01"/>`),
+}
+
+// paneNames name the panes, in the order of settingsIcons.
+var paneNames = [...]func(*i18n.Strings) string{
+	func(tr *i18n.Strings) string { return tr.TabGeneral },
+	func(tr *i18n.Strings) string { return tr.TabStrip },
+	func(tr *i18n.Strings) string { return tr.TabStage },
+	func(tr *i18n.Strings) string { return tr.TabOverview },
+	func(tr *i18n.Strings) string { return tr.TabCompanions },
+	func(tr *i18n.Strings) string { return tr.TabAbout },
 }
 
 // The panes' indexes in settingsIcons. The overview's has its own pane, as
@@ -190,22 +288,35 @@ func lineIcon(body string) *ui.SVG {
 	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">` + body + `</svg>`))
 }
 
+var (
+	muted     = style.TextColor(style.Palette.TextMuted)
+	singleRow = style.Of(style.MaxLines(1), style.NoWrap(true))
+)
+
 // form lays out the rows of a pane as Windows' Settings does: groups of
 // rows on cards, each row a title, a description and a control.
 type form struct {
-	t    *ui.Theme
+	sw   *settingsWindow
+	tr   *i18n.Strings
 	card style.Color
-	// disabled turns off the controls of a row that only applies while a
-	// switch above it is on, as child hands the form to them.
-	disabled bool
+	// vibrant, if set, follows whether the window shows its material,
+	// through which the cards show as frosted white rather than card.
+	vibrant ui.Reader[bool]
+	// needs is the switch a row only applies while it is on, as child
+	// hands the form to its control: off while it is off.
+	needs *ui.Signal[bool]
 }
 
+// off reports whether the row does not apply, the switch it needs off,
+// and follows that switch in a binding.
+func (f form) off() bool { return f.needs != nil && !f.needs.Get() }
+
 // option is a line of a row's tip that explains one of its choices, set
-// apart so that a row of several reads at a glance; on marks the one
-// chosen. Without a label it is a line of its own.
+// apart so that a row of several reads at a glance; on, if set, reports
+// whether it is the one chosen. Without a label it is a line of its own.
 type option struct {
 	label, text string
-	on          bool
+	on          func() bool
 }
 
 // rowPadX is the inset of every row in a card, which lines up the text of
@@ -227,16 +338,28 @@ func (f form) group(title string, tp *tip, rows func(), trailing ...func()) {
 		ui.Box().Style(style.Height(8))
 	} else {
 		ui.Row().Style(style.Align(style.Center), style.Gap(12), style.MinHeight(28), style.Margin(14, 0, 6, 2)).Children(func() {
-			ui.Row().Style(style.Grow(1), style.Shrink(1)).Children(func() { f.title(title, f.t.Text, true, tp) })
+			ui.Row().Style(style.Grow(1), style.Shrink(1)).Children(func() { f.title(title, true, tp) })
 			for _, fn := range trailing {
 				fn()
 			}
 		})
 	}
-	// TODO(mygo 1.0): .Background(f.card) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(f.t.Border.Alpha(0.6)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	ui.Column().Style(style.Background(f.card), style.Radius(8), style.BorderWidth(1), style.BorderColor(f.t.Border.Alpha(0.6))).Dividers(style.Rule{Width: 1, Color: f.t.Border.Alpha(0.5)}).Children(rows)
+	bg := style.Background(f.card)
+	if vibrant, card := f.vibrant, f.card; vibrant != nil {
+		bg = style.Background(func() style.Color {
+			if vibrant.Get() {
+				return glassCard
+			}
+			return card
+		})
+	}
+	ui.Column().Style(bg, style.Radius(8), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.6))).
+		Dividers(style.Rule{Width: 1, Color: style.Palette.Border.Alpha(0.5)}).Children(rows)
 }
+
+// glassCard is a card over the window's material: white enough to read on
+// in the light theme, a shade lighter than what shows through in the dark.
+var glassCard = style.LightDark(style.RGBA(255, 255, 255, 0.72), style.RGBA(255, 255, 255, 0.055))
 
 // row is a setting: its title, and its control at the end. What it does,
 // desc, and what each of its choices means, opts, go in the tip of an info
@@ -244,14 +367,16 @@ func (f form) group(title string, tp *tip, rows func(), trailing ...func()) {
 // pane reads as a list of titles and controls in two even columns, and
 // the words are there for one who wants them.
 func (f form) row(title, desc string, control func(), opts ...option) {
-	f.rowAt(false, title, "", explain(desc, opts), control)
+	f.rowAt(title, "", explain(desc, opts), control)
 }
 
 // tip is what an info mark explains: a line saying what the setting is,
-// then its points, each a label and what it means.
+// then its points, each a label and what it means. unmet takes the lead's
+// place while the row is off (form.off), to say why it does nothing then.
 type tip struct {
 	lead   string
 	points []option
+	unmet  string
 }
 
 // explain is the tip of a row of desc and opts, or nil without either.
@@ -259,37 +384,40 @@ func explain(desc string, opts []option) *tip {
 	if desc == "" && len(opts) == 0 {
 		return nil
 	}
-	return &tip{desc, opts}
+	return &tip{lead: desc, points: opts}
 }
 
-// child is a row of a setting that only applies while the one above it is
-// on, dimmed while it is off, and its control is handed the form, disabled
-// then. It keeps the left edge every row's text shares rather than indent
-// under it.
-func (f form) child(on bool, title, desc string, control func(form)) {
-	f.disabled = !on
-	f.rowAt(!on, title, "", explain(desc, nil), func() { control(f) })
+// child is a row of a setting that only applies while the switch setting
+// *parent above it is on, dimmed while it is off, and its control is handed
+// the form, disabled then; they follow the switch as it turns. unmet, if
+// any, says in the tip why the row does nothing while it is off. It keeps
+// the left edge every row's text shares rather than indent under it.
+func (f form) child(parent *bool, title, desc, unmet string, control func(form)) {
+	f.needs = f.sw.flag(parent)
+	tp := explain(desc, nil)
+	if unmet != "" {
+		if tp == nil {
+			tp = &tip{}
+		}
+		tp.unmet = unmet
+	}
+	f.rowAt(title, "", tp, func() { control(f) })
 }
 
 // rowH is the height of every row, which lines them all up whether their
 // control is a switch, a slider or a list.
 const rowH = 48
 
-// rowAt lays out every row: dim while it does not apply, with sub, if any, a
-// line under its title that tells which thing it is, such as a display's
-// size, rather than what the setting does, and the info mark of tip.
-func (f form) rowAt(dim bool, title, sub string, tip *tip, control func()) {
-	t := f.t
-	fg := t.Text
-	if dim {
-		fg = t.TextMuted
-	}
+// rowAt lays out every row: dim while it does not apply (form.off), with
+// sub, if any, a line under its title that tells which thing it is, such as
+// a display's size, rather than what the setting does, and the info mark of
+// tip.
+func (f form) rowAt(title, sub string, tip *tip, control func()) {
 	ui.Row().Style(style.Padding(6, rowPadX), style.Gap(16), style.Align(style.Center), style.MinHeight(rowH)).Children(func() {
 		ui.Column().Style(style.Grow(1), style.Shrink(1), style.Gap(1)).Children(func() {
-			f.title(title, fg, false, tip)
+			f.title(title, false, tip)
 			if sub != "" {
-				// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Text(sub).Style(style.FontSize(12), style.TextColor(t.TextMuted), style.SingleLine(true))
+				ui.Text(sub).Style(style.FontSize(12), muted, singleRow)
 			}
 		})
 		control()
@@ -302,63 +430,79 @@ func (f form) rowAt(dim bool, title, sub string, tip *tip, control func()) {
 // below them, a card of the window's own look rather than the dark strip
 // of a tooltip, as it is a few lines to read, with the labels of the
 // points in a column of their own so they read at a glance, the one
-// chosen in the accent.
-func (f form) title(title string, fg style.Color, bold bool, tp *tip) {
-	t := f.t
-	mark := ui.Row().Style(style.AlignSelf(style.Start), style.Align(style.Center), style.Gap(6), style.Shrink(1))
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	over := tp != nil && mark.Hovered()
-	mark.Children(func() {
-		txt := ui.Text(title).Style(style.TextColor(fg), style.Shrink(1))
-		if bold {
-			// TODO(mygo 1.0): .Bold is an attribute now: put s.Bold(…) in the element's Style, given a signal or a function of the state
-			txt.Bold()
-		}
-		if tp == nil {
-			return
-		}
-		ic := t.TextMuted
-		if over {
-			ic = t.Accent
-		}
-		// TODO(mygo 1.0): .TextColor(ic) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Icon(infoIcon).Style(style.FontSize(14), style.TextColor(ic), style.NoShrink(true))
-	})
+// chosen in the accent. The title is muted while the row is off.
+func (f form) title(title string, bold bool, tp *tip) {
+	weight := style.FontWeight(style.Regular)
+	if bold {
+		weight = style.FontWeight(style.Bold)
+	}
+	fg := style.TextColor(style.Palette.Text)
+	if f.needs != nil {
+		fg = style.TextColor(func() style.Color {
+			if f.off() {
+				return style.Palette.TextMuted
+			}
+			return style.Palette.Text
+		})
+	}
 	if tp == nil {
+		ui.Text(title).Style(fg, style.Shrink(1), weight)
 		return
 	}
-	// TODO(mygo 1.0): ui.TooltipBase takes the tip's text in 1.0, which also names the anchor for assistive technology: ui.TooltipBase(anchor, text, fn)
-	ui.TooltipBase(mark, func(el ui.Element) {
-		el.AttachTo(mark, style.AnchorTopLeft, style.AnchorBottomLeft).Margin(6, 0, 0, -8)
-		el.Width(340).Padding(10, 12).Radius(8).Background(t.Surface).Border(1, t.Border).
-			Shadow(0, 4, 16, 0, style.RGBA(0, 0, 0, 0.18)).TextColor(t.Text).FontSize(12)
-		el.Children(func() {
-			ui.Column().Style(style.Gap(8)).Children(func() {
-				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-				if tp.lead != "" {
-					ui.Text(tp.lead)
-				}
-				if len(tp.points) == 0 {
-					return
-				}
-				ui.Box().Style(style.Columns(style.Tracks(style.FitContent(), style.Fr(1))), style.GapX(12), style.GapY(6)).Children(func() {
-					// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-					for _, p := range tp.points {
-						if p.label == "" {
-							// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							ui.Text(p.text).Style(style.TextColor(t.TextMuted), style.ColumnSpan(-1))
-							continue
-						}
-						fg := t.Text
-						if p.on {
-							fg = t.Accent
-						}
-						// TODO(mygo 1.0): .TextColor(fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.Text(p.label).Style(style.FontWeight(style.Bold), style.TextColor(fg))
-						// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.Text(p.text).Style(style.TextColor(t.TextMuted))
+	over := ui.NewSignal(false)
+	mark := ui.Row().Style(style.AlignSelf(style.Start), style.Align(style.Center), style.Gap(6), style.Shrink(1)).OnHover(over.Set)
+	mark.Children(func() {
+		ui.Text(title).Style(fg, style.Shrink(1), weight)
+		ui.Icon(infoIcon).Style(style.FontSize(14), style.NoShrink(true), style.TextColor(func() style.Color {
+			if over.Get() {
+				return style.Palette.Accent
+			}
+			return style.Palette.TextMuted
+		}))
+	})
+	// The lead follows the switch the row needs, as unmet takes its place.
+	lead := func() string {
+		if tp.unmet != "" && f.off() {
+			return tp.unmet
+		}
+		return tp.lead
+	}
+	text := func() string {
+		if s := lead(); s != "" {
+			return s
+		}
+		return title
+	}
+	ui.TooltipBase(mark, text, func(el ui.Element) {
+		el.Style(style.Width(340), style.Padding(10, 12), style.Radius(8), style.Background(style.Palette.Surface),
+			style.BorderWidth(1), style.BorderColor(style.Palette.Border),
+			style.Shadow(style.BoxShadow{Y: 4, Blur: 16, Color: style.RGBA(0, 0, 0, 0.18)}),
+			style.TextColor(style.Palette.Text), style.FontSize(12))
+		ui.Column().Style(style.Gap(8)).Children(func() {
+			if tp.lead != "" || tp.unmet != "" {
+				ui.Text(lead)
+			}
+			if len(tp.points) == 0 {
+				return
+			}
+			ui.Box().Style(style.Columns(style.Tracks(style.FitContent(), style.Fr(1))), style.GapX(12), style.GapY(6)).Children(func() {
+				for _, p := range tp.points {
+					if p.label == "" {
+						ui.Text(p.text).Style(muted, style.ColumnSpan(-1))
+						continue
 					}
-				})
+					fg := style.TextColor(style.Palette.Text)
+					if on := p.on; on != nil {
+						fg = style.TextColor(func() style.Color {
+							if on() {
+								return style.Palette.Accent
+							}
+							return style.Palette.Text
+						})
+					}
+					ui.Text(p.label).Style(style.FontWeight(style.Bold), fg)
+					ui.Text(p.text).Style(muted)
+				}
 			})
 		})
 	})
@@ -371,10 +515,19 @@ const sliderWidth, sliderInset = 160, 10
 // slider sets *v between lo and hi, in steps of step when it is not 0,
 // with the value beside it, where the eye already is, and a mark under
 // the default, which tells it and goes back to it when clicked; label
-// writes a value as the row shows it. It reports a change of *v.
-func (f form) slider(tr *i18n.Strings, v *float64, lo, hi, step, def float64, label func(float64) string) bool {
-	t := f.t
-	changed := false
+// writes a value as the row shows it. changed runs as *v changes, which
+// apply applies without making the pane anew under the pointer.
+func (f form) slider(v *float64, lo, hi, step, def float64, label func(float64) string, changed func()) {
+	value := ui.NewSignal(*v)
+	set := func(x float64) {
+		*v = x
+		changed()
+		// The settings round what they take (Normalize): the slider and its
+		// label show what was applied.
+		if *v != x {
+			value.Set(*v)
+		}
+	}
 	// Padded above as the mark, and the ticks of a slider in steps, are
 	// tall below, the track stays in the middle of the row, beside the
 	// value.
@@ -385,97 +538,143 @@ func (f form) slider(tr *i18n.Strings, v *float64, lo, hi, step, def float64, la
 	ui.Column().Style(style.NoShrink(true), style.Padding(pad, 0, 0, 0)).Children(func() {
 		var s ui.Element
 		if step > 0 {
-			s = ui.StepSlider(v, lo, hi, step)
+			s = ui.StepSlider(value, lo, hi, step)
 		} else {
-			s = ui.Slider(v, lo, hi)
+			s = ui.Slider(value, lo, hi)
 		}
-		changed = s.Width(sliderWidth).Disabled(f.disabled).Changed()
+		s.Disabled(f.off).OnChange(func() { set(value.Peek()) }).Style(style.Width(sliderWidth))
 		ui.Box().Style(style.Width(sliderWidth), style.Height(8)).Children(func() {
 			x := sliderInset + float32((def-lo)/(hi-lo))*(sliderWidth-2*sliderInset)
-			// TODO(mygo 1.0): .Left(x - 6) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			mark := ui.Box().Style(style.Position(style.Absolute), style.Left(x-6), style.Top(0)).Size(12, 8).Tooltip(fmt.Sprintf(tr.DefaultValue, label(def)))
-			at := math.Abs(*v-def) < (hi-lo)/200
-			fg := t.TextMuted
-			// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-			switch {
-			case mark.Hovered():
-				fg = t.Text
-			case at:
-				fg = t.Accent
-			}
-			mark.Draw(func(p *ui.Painter, r ui.Rect) {
-				cx := r.X + r.W/2
-				p.FillPath(new(ui.Path).MoveTo(cx, r.Y+1).LineTo(cx+4, r.Y+7).LineTo(cx-4, r.Y+7).Close(), fg)
+			at := func() bool { return math.Abs(value.Get()-def) < (hi-lo)/200 }
+			hover := ui.NewSignal(false)
+			var mark ui.Element
+			mark = ui.Box().Style(pos(x-6, 0, 12, 8)).Tooltip(fmt.Sprintf(f.tr.DefaultValue, label(def))).
+				OnHover(hover.Set).
+				OnClick(func() {
+					if !ui.Untrack(at) && !f.off() {
+						value.Set(def)
+						set(def)
+					}
+				}).
+				Draw(func(p *ui.Painter, r ui.Rect) {
+					fg := style.Palette.TextMuted
+					switch {
+					case hover.Peek():
+						fg = style.Palette.Text
+					case math.Abs(value.Peek()-def) < (hi-lo)/200:
+						fg = style.Palette.Accent
+					}
+					cx := r.X + r.W/2
+					p.FillPath(new(ui.Path).MoveTo(cx, r.Y+1).LineTo(cx+4, r.Y+7).LineTo(cx-4, r.Y+7).Close(), fg)
+				})
+			ui.Effect(func() {
+				hover.Get()
+				at()
+				mark.Repaint()
 			})
-			// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-			if mark.Clicked() && !at && !f.disabled {
-				*v, changed = def, true
-			}
 		})
 	})
 	// Right-aligned, the value ends where the switches of other rows do.
-	// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	ui.Text(label(*v)).Style(style.FontSize(12), style.TextColor(t.TextMuted), style.Width(72), style.NoShrink(true), style.SingleLine(true), style.TextAlign(style.End))
-	return changed
+	ui.Text(func() string { return label(value.Get()) }).
+		Style(style.FontSize(12), muted, style.Width(72), style.NoShrink(true), singleRow, style.TextAlign(style.End))
+}
+
+// toggle is a switch of the setting *v, a field of sw.s, labelled for
+// assistive technology as its row is, applied as it turns. It turns the
+// setting's mirror itself, so the rows that need it follow at once.
+func (f form) toggle(v *bool, label string) {
+	on := f.sw.flag(v)
+	ui.Switch(on, "").Label(label).Disabled(f.off).OnChange(func() {
+		*v = on.Peek()
+		f.sw.apply()
+	})
+}
+
+// segmented is a choice among labels, the one chosen held by chosen, a
+// setting's mirror, that set applies.
+func segmented(chosen *ui.Signal[int], set func(int), labels ...string) *ui.ChoiceElement {
+	el := ui.Segmented(chosen, labels...)
+	el.OnChange(func() { set(chosen.Peek()) })
+	return el
+}
+
+// settingsThemes are the window's light and dark themes: smaller text and
+// tighter controls than MyGo's defaults, as the window is a list of many
+// rows to scan rather than a page to read.
+func settingsThemes() (light, dark *ui.Theme) {
+	light, dark = ui.LightTheme(), ui.DarkTheme()
+	for _, th := range []*ui.Theme{light, dark} {
+		th.FontSize, th.Spacing = 13, 3.5
+	}
+	return light, dark
 }
 
 func (sw *settingsWindow) view() {
-	// Smaller text and tighter controls than MyGo's defaults, as the
-	// window is a list of many rows to scan rather than a page to read.
 	c := ui.Current()
-	th := *c.Theme()
-	th.FontSize, th.Spacing = 13, 3.5
-	c.SetTheme(&th)
-	t, tr := c.Theme(), sw.a.tr()
-	if sw.notice != "" {
-		c.Toast(sw.notice)
-		sw.notice = ""
-	}
-	// TODO(mygo 1.0): c.Vibrancy() returns a ui.Reader[bool] in 1.0: read it with Get in a binding to follow it
-	if c.Vibrancy() {
-		c.Root().Style(style.Background(style.Transparent))
-	}
-	f := form{t: t, card: style.Palette.Surface}
-	// TODO(mygo 1.0): c.Vibrancy() returns a ui.Reader[bool] in 1.0: read it with Get in a binding to follow it
-	if c.Vibrancy() {
-		f.card = style.RGBA(255, 255, 255, 0.72)
-		if t.Dark {
-			f.card = style.RGBA(255, 255, 255, 0.055)
+	sw.c = c
+	c.SetThemes(settingsThemes())
+	vibrant := c.Vibrancy()
+	c.Root().Style(style.Dynamic(func() style.Attr {
+		if vibrant.Get() {
+			return style.Background(style.Transparent)
 		}
+		return style.Of()
+	}))
+	for i := range sw.scrolls {
+		sw.scrolls[i] = ui.NewScrollState()
 	}
-
-	names := []string{tr.TabGeneral, tr.TabStrip, tr.TabStage, tr.TabOverview, tr.TabCompanions, tr.TabAbout}
-	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
-	w, _ := c.Size()
+	size := c.Size()
+	// The sidebar is made anew as the window gets too narrow for its
+	// names, and the pane as another is chosen; both, too, as everything
+	// they show changes (remake). Nothing else makes them anew: what in them
+	// follows a setting binds it.
+	type navKey struct {
+		compact bool
+		tick    uint64
+	}
+	type paneKey struct {
+		tab  int
+		tick uint64
+	}
 	ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Stretch)).Children(func() {
-		sw.nav(t, names, w < compactBelow)
+		ui.DynamicOn(func() navKey { return navKey{size.Get().Width < compactBelow, sw.tick.Get()} }, func(k navKey) {
+			sw.nav(k.compact)
+		})
 		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Justify(style.Start)).Children(func() {
-			// The pane's name stays over it as it scrolls, which tells where
-			// one is, and names its first card.
-			ui.Column().Style(style.Width(style.Percent(100)), style.MaxWidth(paneMaxWidth), style.Margin(0, style.AutoMargin), style.Padding(14, 20, 0, 20)).Children(func() {
-				ui.Text(names[sw.tab]).Style(style.FontSize(18), style.FontWeight(style.Bold), style.SingleLine(true))
+			ui.DynamicOn(func() paneKey { return paneKey{sw.tab.Get(), sw.tick.Get()} }, func(k paneKey) {
+				sw.pane(k.tab, vibrant)
 			})
-			// Each pane keeps its own scroll position.
-			// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-			c.Key(sw.tab)
-			ui.ScrollView().Style(style.Grow(1)).Children(func() {
-				ui.Column().Style(style.Width(style.Percent(100)), style.MaxWidth(paneMaxWidth), style.Margin(0, style.AutoMargin), style.Padding(0, 20, 20, 20), style.Gap(2)).Children(func() {
-					switch sw.tab {
-					case 0:
-						sw.generalPane(f, tr)
-					case 1:
-						sw.stripPane(f, tr)
-					case 2:
-						sw.stagePane(f, tr)
-					case overviewTab:
-						sw.overviewPane(f, tr)
-					case 4:
-						sw.companionsPane(f, tr)
-					case aboutTab:
-						sw.aboutPane(f, tr)
-					}
-				})
-			})
+		})
+	})
+}
+
+// pane shows pane tab under its name, which stays over it as it scrolls,
+// tells where one is, and names its first card. Its cards follow vibrant,
+// whether the window shows its material.
+func (sw *settingsWindow) pane(tab int, vibrant ui.Reader[bool]) {
+	tr := sw.a.tr()
+	f := form{sw: sw, tr: tr, card: style.Palette.Surface, vibrant: vibrant}
+	column := style.Of(style.Width(style.Percent(100)), style.MaxWidth(paneMaxWidth), style.Margin(0, style.AutoMargin))
+	ui.Column().Style(column, style.Padding(14, 20, 0, 20)).Children(func() {
+		ui.Text(paneNames[tab](tr)).Style(style.FontSize(18), style.FontWeight(style.Bold), singleRow)
+	})
+	// Each pane keeps its own scroll position.
+	ui.ScrollView().TrackScroll(sw.scrolls[tab]).Style(style.Grow(1)).Children(func() {
+		ui.Column().Style(column, style.Padding(0, 20, 20, 20), style.Gap(2)).Children(func() {
+			switch tab {
+			case 0:
+				sw.generalPane(f, tr)
+			case 1:
+				sw.stripPane(f, tr)
+			case 2:
+				sw.stagePane(f, tr)
+			case overviewTab:
+				sw.overviewPane(f, tr)
+			case 4:
+				sw.companionsPane(f, tr)
+			case aboutTab:
+				sw.aboutPane(f, tr)
+			}
 		})
 	})
 }
@@ -485,56 +684,58 @@ func (sw *settingsWindow) view() {
 // bar. Every pane is a click away and the list stays put, rather than a
 // toolbar that runs out of room; too narrow, it keeps the icons alone, with
 // their names as tooltips.
-func (sw *settingsWindow) nav(t *ui.Theme, names []string, compact bool) {
+func (sw *settingsWindow) nav(compact bool) {
+	tr := sw.a.tr()
 	width := float32(navWidth)
 	if compact {
 		width = navCompact
 	}
-	_, dot := sw.a.newer()
-	// TODO(mygo 1.0): ui.TabsBase takes a signal in 1.0, not a pointer: keep sw.tab in a *ui.Signal and pass it
-	tabs := ui.TabsBase(&sw.tab)
-	tabs.List.Column().Justify(style.Start).AlignItems(style.Stretch).Width(width).Shrink(0).Gap(1).Padding(10, 6).Children(func() {
-		for i, name := range names {
-			// TODO(mygo 1.0): .Tab() takes no index in 1.0: the first call makes tab 0, the next tab 1, so call it in their order (it was i)
-			// TODO(mygo 1.0): .Radius is an attribute now: put s.Radius(…) in the element's Style, given a signal or a function of the state
-			// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
-			// TODO(mygo 1.0): .Height is an attribute now: put s.Height(…) in the element's Style, given a signal or a function of the state
-			// TODO(mygo 1.0): .Gap is an attribute now: put s.Gap(…) in the element's Style, given a signal or a function of the state
-			// TODO(mygo 1.0): .AlignItems is an attribute now: put s.AlignItems(…) in the element's Style, given a signal or a function of the state
-			// TODO(mygo 1.0): .Row is an attribute now: put s.Row(…) in the element's Style, given a signal or a function of the state
-			tab := tabs.Tab().Row().AlignItems(style.Center).Gap(10).Height(32).Padding(0, 10).Radius(5)
+	// The dot comes and goes with the check for updates and with the
+	// setting that turns checks off, which leave the sidebar as it is.
+	dot := func() bool {
+		sw.news.Get()
+		_, ok := sw.a.newer()
+		return ok
+	}
+	tabs := ui.TabsBase(sw.tab)
+	tabs.List.Style(style.Direction(style.Vertical), style.Justify(style.Start), style.Align(style.Stretch),
+		style.Width(width), style.NoShrink(true), style.Gap(1), style.Padding(10, 6)).Children(func() {
+		for i, name := range paneNames {
+			name := name(tr)
+			look := style.Of(style.Direction(style.Horizontal), style.Align(style.Center), style.Gap(10), style.Height(32),
+				style.Padding(0, 10), style.Radius(5),
+				style.Hover(style.Background(style.Palette.Text.Alpha(0.04))),
+				style.Checked(style.Background(style.Palette.Text.Alpha(0.07))))
 			if compact {
-				tab.Justify(style.Center).Padding(0).Tooltip(name)
+				look = style.Of(look, style.Justify(style.Center), style.Padding(0))
 			}
-			switch {
-			case i == sw.tab:
-				tab.Background(t.Text.Alpha(0.07))
-			case tab.Hovered():
-				tab.Background(t.Text.Alpha(0.04))
+			tab := tabs.Tab().Label(name).Style(look)
+			if compact {
+				tab.Tooltip(name)
 			}
 			tab.Children(func() {
-				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-				if i == sw.tab {
-					// TODO(mygo 1.0): .Background(t.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Top(9), style.Radius(1.5), style.Background(t.Accent)).Size(3, 14)
-				}
-				ui.Box().Size(16, 16).Style(style.NoShrink(true)).Children(func() {
-					// TODO(mygo 1.0): .TextColor(t.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Icon(settingsIcons[i]).Style(style.FontSize(16), style.TextColor(t.Text))
+				ui.Show(func() bool { return sw.tab.Get() == i }, func() {
+					ui.Box().Style(pos(0, 9, 3, 14), style.Radius(1.5), style.Background(style.Palette.Accent))
+				})
+				ui.Box().Style(style.Width(16), style.Height(16), style.NoShrink(true)).Children(func() {
+					ui.Icon(settingsIcons[i]).Style(style.FontSize(16), style.TextColor(style.Palette.Text))
 					// A newer release puts the tray icon's red dot on the
 					// about pane too.
-					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-					if dot && i == aboutTab && compact {
-						ui.Box().Style(style.Position(style.Absolute), style.Top(-2), style.Right(-3), style.Radius(3.5), style.Background(uiDotColor)).Size(7, 7)
+					if i == aboutTab && compact {
+						ui.Show(dot, func() {
+							ui.Box().Style(style.Position(style.Absolute), style.Top(-2), style.Right(-3), style.Width(7), style.Height(7),
+								style.Radius(3.5), style.Background(uiDotColor))
+						})
 					}
 				})
 				if compact {
 					return
 				}
-				ui.Text(name).Style(style.SingleLine(true), style.Grow(1), style.Shrink(1))
-				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-				if dot && i == aboutTab {
-					ui.Box().Size(8, 8).Style(style.NoShrink(true), style.Radius(4), style.Background(uiDotColor))
+				ui.Text(name).Style(singleRow, style.Grow(1), style.Shrink(1))
+				if i == aboutTab {
+					ui.Show(dot, func() {
+						ui.Box().Style(style.Width(8), style.Height(8), style.NoShrink(true), style.Radius(4), style.Background(uiDotColor))
+					})
 				}
 			})
 		}
@@ -542,7 +743,6 @@ func (sw *settingsWindow) nav(t *ui.Theme, names []string, compact bool) {
 }
 
 func (sw *settingsWindow) generalPane(f form, tr *i18n.Strings) {
-	c := ui.Current()
 	f.section("", func() {
 		f.row(tr.Language, "", func() {
 			// The languages show in their own words, so that whoever
@@ -554,56 +754,53 @@ func (sw *settingsWindow) generalPane(f form, tr *i18n.Strings) {
 				names[i] = l.Name()
 			}
 			names[0] = tr.LanguageSystem
-			cur := names[max(slices.Index(langs, sw.s.Language), 0)]
-			// TODO(mygo 1.0): ui.Select takes a signal in 1.0, not a pointer: keep cur in a *ui.Signal and pass it
-			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if ui.Select(&cur, names).Style(style.Width(180)).Changed() {
-				sw.s.Language = langs[max(slices.Index(names, cur), 0)]
+			cur := ui.NewSignal(names[max(slices.Index(langs, sw.s.Language), 0)])
+			ui.Select(cur, names).Label(tr.Language).OnChange(func() {
+				sw.s.Language = langs[max(slices.Index(names, cur.Peek()), 0)]
 				sw.apply()
-			}
+				// Every word of the window changes: it is made anew in the
+				// new language.
+				sw.remake()
+			}).Style(style.Width(180))
 		})
 		f.row(tr.LaunchAtLogin, tr.LaunchAtLoginDesc, func() {
-			// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep sw.login in a *ui.Signal and pass it
-			// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
-			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if ui.Switch(&sw.login).Changed() {
-				on, format := sw.login, tr.LaunchAtLoginError
+			ui.Switch(sw.login, "").Label(tr.LaunchAtLogin).OnChange(func() {
+				on, format := sw.login.Peek(), tr.LaunchAtLoginError
 				go func() {
 					if err := mygo.App.SetOpenAtLogin(on); err != nil {
 						msg := fmt.Sprintf(format, err)
-						sw.win.Update(func() { sw.login, sw.notice = !on, msg })
+						sw.win.Update(func() {
+							sw.login.Set(!on)
+							sw.c.Toast(msg)
+						})
 					}
 				}()
-			}
+			})
 		})
 	})
 
 	f.section(tr.Displays, func() {
-		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		for i, d := range sw.a.displays {
 			m := d.mon
 			desc := fmt.Sprintf(tr.DisplayDesc, m.Monitor.W(), m.Monitor.H(), m.Scale()*100)
 			if m.Primary {
 				desc += tr.DisplayPrimary
 			}
-			on := sw.s.DisplayEnabled(m.Device)
-			// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-			c.Key(m.Device)
+			dev := m.Device
+			shown := mirrorOf(sw, "display "+dev, func() bool { return sw.s.DisplayEnabled(dev) })
+			// Which edge the strip keeps to, beside whether there is one: a
+			// display whose neighbor is on its left may want it on the
+			// right, away from where the pointer crosses over.
+			side := mirrorOf(sw, "side "+dev, func() int {
+				if sw.s.SideOf(dev) == settings.Right {
+					return 1
+				}
+				return 0
+			})
 			// Under its title, the display's size tells it from its
 			// neighbors without pointing at each.
-			f.rowAt(false, fmt.Sprintf(tr.Display, i+1), desc, nil, func() {
-				// Which edge the strip keeps to, beside whether there is
-				// one: a display whose neighbor is on its left may want it
-				// on the right, away from where the pointer crosses over.
-				side := 0
-				if sw.s.SideOf(m.Device) == settings.Right {
-					side = 1
-				}
-				// TODO(mygo 1.0): ui.Segmented takes a signal in 1.0, not a pointer: keep side in a *ui.Signal and pass it
-				// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-				if ui.Segmented(&side, tr.SideLeft, tr.SideRight).Key(m.Device + "/side").Disabled(!on).Changed() {
+			f.rowAt(fmt.Sprintf(tr.Display, i+1), desc, nil, func() {
+				segmented(side, func(side int) {
 					if sw.s.Sides == nil {
 						sw.s.Sides = map[string]settings.Side{}
 					}
@@ -612,32 +809,27 @@ func (sw *settingsWindow) generalPane(f form, tr *i18n.Strings) {
 						sw.s.Sides[m.Device] = settings.Right
 					}
 					sw.apply()
-				}
-				// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep on in a *ui.Signal and pass it
-				// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
-				// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-				if ui.Switch(&on).Key(m.Device).Changed() {
+				}, tr.SideLeft, tr.SideRight).Disabled(func() bool { return !shown.Get() })
+				ui.Switch(shown, "").Label(fmt.Sprintf(tr.Display, i+1)).OnChange(func() {
 					if sw.s.Displays == nil {
 						sw.s.Displays = map[string]bool{}
 					}
-					sw.s.Displays[m.Device] = on
+					sw.s.Displays[m.Device] = shown.Peek()
 					sw.apply()
-				}
+				})
 			})
 		}
 	}, func() {
-		ui.Button(tr.Identify).OnClick(func() {
-			sw.a.identifyDisplays()
-		})
+		ui.Button(tr.Identify).OnClick(sw.a.identifyDisplays)
 	})
 
 	f.section(tr.Troubleshooting, func() {
 		f.row(tr.Rescue, tr.RescueDesc, func() {
 			ui.Button(tr.RescueButton).OnClick(func() {
 				if n := sw.a.rescueOffscreen(); n > 0 {
-					c.Toast(fmt.Sprintf(tr.RescueDone, n))
+					sw.c.Toast(fmt.Sprintf(tr.RescueDone, n))
 				} else {
-					c.Toast(tr.RescueNone)
+					sw.c.Toast(tr.RescueNone)
 				}
 			})
 		})
@@ -645,23 +837,27 @@ func (sw *settingsWindow) generalPane(f form, tr *i18n.Strings) {
 }
 
 func (sw *settingsWindow) stripPane(f form, tr *i18n.Strings) {
-	t, def := f.t, settings.Default()
+	def := settings.Default()
 	px := dips(tr)
+	mode := mirrorOf(sw, &sw.s.Mode, func() int {
+		if sw.s.Mode == settings.Floating {
+			return 1
+		}
+		return 0
+	})
 	f.section("", func() {
 		f.row(tr.Mode, tr.ModeDesc, func() {
-			// TODO(mygo 1.0): ui.Segmented takes a signal in 1.0, not a pointer: keep sw.mode in a *ui.Signal and pass it
-			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if ui.Segmented(&sw.mode, tr.Fixed, tr.Floating).Changed() {
+			segmented(mode, func(mode int) {
 				sw.s.Mode = settings.Fixed
-				if sw.mode == 1 {
+				if mode == 1 {
 					sw.s.Mode = settings.Floating
 				}
 				sw.apply()
-			}
-		}, option{tr.Fixed, tr.FixedDesc, sw.mode == 0}, option{tr.Floating, tr.FloatingDesc, sw.mode == 1})
+			}, tr.Fixed, tr.Floating)
+		}, option{tr.Fixed, tr.FixedDesc, func() bool { return mode.Get() == 0 }},
+			option{tr.Floating, tr.FloatingDesc, func() bool { return mode.Get() == 1 }})
 		f.row(tr.Width, "", func() {
-			if f.slider(tr, &sw.s.Width, settings.MinWidth, settings.MaxWidth, 0, def.Width, px) {
+			f.slider(&sw.s.Width, settings.MinWidth, settings.MaxWidth, 0, def.Width, px, func() {
 				// Rounded now, as it is applied only once it rests.
 				sw.s = sw.s.Normalize()
 				// Reserving the band on every step makes the shell
@@ -670,19 +866,15 @@ func (sw *settingsWindow) stripPane(f form, tr *i18n.Strings) {
 					sw.widthTimer.Stop()
 				}
 				sw.widthTimer = after(180*time.Millisecond, sw.apply)
-			}
+			})
 		})
 	})
 	f.section(tr.Cards, func() {
 		f.row(tr.Spacing, "", func() {
-			if f.slider(tr, &sw.s.Spacing, 0, settings.MaxSpacing, 0, def.Spacing, px) {
-				sw.apply()
-			}
+			f.slider(&sw.s.Spacing, 0, settings.MaxSpacing, 0, def.Spacing, px, sw.apply)
 		})
 		f.row(tr.CardsAt, tr.CardsAtTip, func() {
-			if f.slider(tr, &sw.s.CardsAt, settings.MinCardsAt, settings.MaxCardsAt, 0, def.CardsAt, percent) {
-				sw.apply()
-			}
+			f.slider(&sw.s.CardsAt, settings.MinCardsAt, settings.MaxCardsAt, 0, def.CardsAt, percent, sw.apply)
 		},
 			option{label: tr.CardsAtMid, text: tr.CardsAtMidDesc},
 			option{label: tr.CardsAtDown, text: tr.CardsAtDownDesc},
@@ -690,9 +882,7 @@ func (sw *settingsWindow) stripPane(f form, tr *i18n.Strings) {
 			option{label: tr.CardsAtList, text: tr.CardsAtListDesc},
 			option{label: tr.CardsAtCrowd, text: tr.CardsAtCrowdDesc})
 		f.row(tr.IconSize, "", func() {
-			if f.slider(tr, &sw.s.IconScale, settings.MinIconScale, settings.MaxIconScale, 0, def.IconScale, percent) {
-				sw.apply()
-			}
+			f.slider(&sw.s.IconScale, settings.MinIconScale, settings.MaxIconScale, 0, def.IconScale, percent, sw.apply)
 		})
 		steps := func(v float64) string {
 			if n := int(math.Round(v)); n > 0 {
@@ -705,68 +895,49 @@ func (sw *settingsWindow) stripPane(f form, tr *i18n.Strings) {
 			// while the strip is behind this window. It is drawn turned by
 			// hand: MyGo loses elements in perspective this far from the
 			// left of a window.
-			rest, _ := cardTilts(sw.s.Tilt)
-			preview := ui.Box().Size(40, 30).Style(style.NoShrink(true))
-			// TODO(mygo 1.0): animations keyed on an element are gone: make an animated value once (ui.AnimateTo, ui.Spring) or animate the element's style with ui.Animate(…)
-			deg := preview.AnimateTo("tilt", rest, ui.Snappy)
-			preview.Draw(func(p *ui.Painter, r ui.Rect) {
-				rx, rh := turnedCard(r.W, r.H, deg, 120)
+			tilt := ui.NewSignal(sw.s.Tilt)
+			deg := ui.AnimateTo(func() float32 {
+				rest, _ := cardTilts(tilt.Get())
+				return rest
+			}, ui.Snappy)
+			var preview ui.Element
+			preview = ui.Box().Style(style.Width(40), style.Height(30), style.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
+				rx, rh := turnedCard(r.W, r.H, deg.Peek(), 120)
 				mid := r.Y + r.H/2
 				band := float32(6)
 				face := new(ui.Path).MoveTo(r.X, r.Y).LineTo(r.X+rx, mid-rh).LineTo(r.X+rx, mid+rh).LineTo(r.X, r.Y+r.H).Close()
 				bar := new(ui.Path).MoveTo(r.X, r.Y).LineTo(r.X+rx, mid-rh).LineTo(r.X+rx, mid-rh+band*rh*2/r.H).LineTo(r.X, r.Y+band).Close()
-				p.FillPath(face, t.Accent.Alpha(0.12))
-				p.FillPath(bar, t.Accent.Alpha(0.45))
-				p.StrokePath(face, 1, t.Accent.Alpha(0.7))
+				p.FillPath(face, style.Palette.Accent.Alpha(0.12))
+				p.FillPath(bar, style.Palette.Accent.Alpha(0.45))
+				p.StrokePath(face, 1, style.Palette.Accent.Alpha(0.7))
 			})
-			if f.slider(tr, &sw.tilt, 0, settings.MaxTilt, 1, settings.DefaultTilt, steps) {
-				if n := int(math.Round(sw.tilt)); n != sw.s.Tilt {
+			ui.Effect(func() {
+				deg.Get()
+				preview.Repaint()
+			})
+			// The slider slides between the whole steps of the setting.
+			v := float64(sw.s.Tilt)
+			f.slider(&v, 0, settings.MaxTilt, 1, settings.DefaultTilt, steps, func() {
+				if n := int(math.Round(v)); n != sw.s.Tilt {
 					sw.s.Tilt = n
+					tilt.Set(n)
 					sw.apply()
 				}
-			}
+			})
 		})
 	})
 	// What the strip shows besides the cards: the windows on the stage,
 	// which card is the stage last left, and the stage's own.
 	f.section(tr.StripShows, func() {
-		f.row(tr.StageList, tr.StageListDesc, func() {
-			// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep sw.s.StageList in a *ui.Signal and pass it
-			// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
-			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if ui.Switch(&sw.s.StageList).Changed() {
-				sw.apply()
-			}
-		})
-		f.row(tr.MarkPrevious, tr.MarkPreviousDesc, func() {
-			// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep sw.s.MarkPrevious in a *ui.Signal and pass it
-			// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
-			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if ui.Switch(&sw.s.MarkPrevious).Changed() {
-				sw.apply()
-			}
-		})
+		f.row(tr.StageList, tr.StageListDesc, func() { f.toggle(&sw.s.StageList, tr.StageList) })
+		f.row(tr.MarkPrevious, tr.MarkPreviousDesc, func() { f.toggle(&sw.s.MarkPrevious, tr.MarkPrevious) })
 		// The stage's own card, listed in its slot, as a ghost.
-		f.row(tr.AllStages, "", func() {
-			// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep sw.s.AllStages in a *ui.Signal and pass it
-			// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
-			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if ui.Switch(&sw.s.AllStages).Changed() {
-				sw.apply()
-			}
+		f.row(tr.AllStages, "", func() { f.toggle(&sw.s.AllStages, tr.AllStages) })
+		f.child(&sw.s.AllStages, tr.Opacity, "", "", func(f form) {
+			f.slider(&sw.s.StagedOpacity, settings.MinStagedOpacity, settings.MaxStagedOpacity, 0, def.StagedOpacity, percent, sw.apply)
 		})
-		f.child(sw.s.AllStages, tr.Opacity, "", func(f form) {
-			if f.slider(tr, &sw.s.StagedOpacity, settings.MinStagedOpacity, settings.MaxStagedOpacity, 0, def.StagedOpacity, percent) {
-				sw.apply()
-			}
-		})
-		f.child(sw.s.AllStages, tr.Grayscale, "", func(f form) {
-			if f.slider(tr, &sw.s.StagedGray, 0, 1, 0, def.StagedGray, percent) {
-				sw.apply()
-			}
+		f.child(&sw.s.AllStages, tr.Grayscale, "", "", func(f form) {
+			f.slider(&sw.s.StagedGray, 0, 1, 0, def.StagedGray, percent, sw.apply)
 		})
 		back := func(v float64) string {
 			if math.Round(v) == 0 {
@@ -774,10 +945,8 @@ func (sw *settingsWindow) stripPane(f form, tr *i18n.Strings) {
 			}
 			return fmt.Sprintf(tr.Seconds, math.Round(v))
 		}
-		f.child(sw.s.AllStages, tr.StagedBack, tr.StagedBackDesc, func(f form) {
-			if f.slider(tr, &sw.s.StagedBack, 0, settings.MaxStagedBack, 0, def.StagedBack, back) {
-				sw.apply()
-			}
+		f.child(&sw.s.AllStages, tr.StagedBack, tr.StagedBackDesc, "", func(f form) {
+			f.slider(&sw.s.StagedBack, 0, settings.MaxStagedBack, 0, def.StagedBack, back, sw.apply)
 		})
 	})
 }
@@ -788,15 +957,7 @@ func (sw *settingsWindow) stripPane(f form, tr *i18n.Strings) {
 // buttons light up in.
 func (sw *settingsWindow) overviewPane(f form, tr *i18n.Strings) {
 	f.section("", func() {
-		f.row(tr.WinTab, tr.WinTabDesc, func() {
-			// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep sw.s.WinTab in a *ui.Signal and pass it
-			// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
-			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if ui.Switch(&sw.s.WinTab).Changed() {
-				sw.apply()
-			}
-		})
+		f.row(tr.WinTab, tr.WinTabDesc, func() { f.toggle(&sw.s.WinTab, tr.WinTab) })
 	})
 	sw.panelSection(f, tr)
 	sw.cornerSection(f, tr)
@@ -807,26 +968,21 @@ func (sw *settingsWindow) overviewPane(f form, tr *i18n.Strings) {
 // sized, as it is hidden till the pointer comes near.
 func (sw *settingsWindow) panelSection(f form, tr *i18n.Strings) {
 	def := settings.Default()
+	show := func() {
+		sw.a.showPanel()
+		sw.apply()
+	}
 	f.group(tr.OverviewPanel, &tip{lead: tr.OverviewPanelDesc}, func() {
 		f.row(tr.Width, "", func() {
-			if f.slider(tr, &sw.s.PanelWidth, settings.MinPanelWidth, settings.MaxPanelWidth, 0, def.PanelWidth, percent) {
-				sw.a.showPanel()
-				sw.apply()
-			}
+			f.slider(&sw.s.PanelWidth, settings.MinPanelWidth, settings.MaxPanelWidth, 0, def.PanelWidth, percent, show)
 		})
 		f.row(tr.Height, "", func() {
-			if f.slider(tr, &sw.s.PanelHeight, settings.MinPanelHeight, settings.MaxPanelHeight, 0, def.PanelHeight, dips(tr)) {
-				sw.a.showPanel()
-				sw.apply()
-			}
+			f.slider(&sw.s.PanelHeight, settings.MinPanelHeight, settings.MaxPanelHeight, 0, def.PanelHeight, dips(tr), show)
 		})
 		// How much of what is behind the panel shows through it, and how
 		// blurred, as the corner button joined to it shows it too.
 		f.row(tr.Opacity, "", func() {
-			if f.slider(tr, &sw.s.PanelOpacity, settings.MinPanelOpacity, settings.MaxPanelOpacity, 0, def.PanelOpacity, percent) {
-				sw.a.showPanel()
-				sw.apply()
-			}
+			f.slider(&sw.s.PanelOpacity, settings.MinPanelOpacity, settings.MaxPanelOpacity, 0, def.PanelOpacity, percent, show)
 		})
 		blur := func(v float64) string {
 			if v == 0 {
@@ -835,10 +991,7 @@ func (sw *settingsWindow) panelSection(f form, tr *i18n.Strings) {
 			return fmt.Sprintf(tr.WidthValue, v)
 		}
 		f.row(tr.Blur, "", func() {
-			if f.slider(tr, &sw.s.PanelBlur, 0, settings.MaxPanelBlur, 0, def.PanelBlur, blur) {
-				sw.a.showPanel()
-				sw.apply()
-			}
+			f.slider(&sw.s.PanelBlur, 0, settings.MaxPanelBlur, 0, def.PanelBlur, blur, show)
 		})
 	})
 }
@@ -851,9 +1004,7 @@ func (sw *settingsWindow) cornerSection(f form, tr *i18n.Strings) {
 	def := settings.Default()
 	f.group(tr.OverviewCorner, &tip{lead: tr.OverviewCornerDesc}, func() {
 		f.row(tr.Width, "", func() {
-			if f.slider(tr, &sw.s.CornerWidth, settings.MinCornerWidth, settings.MaxCornerWidth, 0, def.CornerWidth, dips(tr)) {
-				sw.apply()
-			}
+			f.slider(&sw.s.CornerWidth, settings.MinCornerWidth, settings.MaxCornerWidth, 0, def.CornerWidth, dips(tr), sw.apply)
 		})
 	})
 }
@@ -877,46 +1028,33 @@ var accents = []struct {
 // highlightRow picks the color of the borders the buttons of the overview
 // show under the pointer, or none, which keeps the borders they had.
 func (sw *settingsWindow) highlightRow(f form, tr *i18n.Strings) {
-	t := f.t
-	// A swatch is the color itself, ringed while it is the one chosen.
-	swatch := func(key string, col style.Color, on bool) ui.Element {
-		el := ui.Box().Key(key).Size(20, 20).Style(style.Radius(5), style.Background(col), style.Cursor(style.CursorPointer))
-		if on {
-			// TODO(mygo 1.0): .Border is an attribute now: put s.Border(…) in the element's Style, given a signal or a function of the state
-			el.Border(2, t.Text)
-		} else {
-			// TODO(mygo 1.0): .Border is an attribute now: put s.Border(…) in the element's Style, given a signal or a function of the state
-			el.Border(1, t.Border)
-		}
-		return el
+	// A swatch is the color itself, ringed while it is the one chosen: the
+	// ring moves as another is clicked, the swatches staying.
+	accent := mirrorOf(sw, &sw.s.Accent, func() string { return sw.s.Accent })
+	plain := style.Of(style.BorderWidth(1), style.BorderColor(style.Palette.Border))
+	chosen := style.Of(style.BorderWidth(2), style.BorderColor(style.Palette.Text))
+	swatch := func(value string, col style.Color, name string) ui.Element {
+		ring := style.Dynamic(func() style.Attr {
+			if accent.Get() == value {
+				return chosen
+			}
+			return plain
+		})
+		return ui.Box().Style(style.Width(20), style.Height(20), style.Radius(5), style.Background(col),
+			style.Cursor(style.CursorPointer), ring).Tooltip(name).Label(name).OnClick(func() {
+			sw.s.Accent = value
+			sw.apply()
+		})
 	}
 	f.section("", func() {
 		f.row(tr.Highlight, tr.HighlightDesc, func() {
 			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
 				// None keeps the plain borders, which the mark says.
-				// TODO(mygo 1.0): .Background(t.Surface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				none := ui.Box().Key(settings.AccentNone).Size(20, 20).Style(style.Radius(5), style.Background(t.Surface), style.Cursor(style.CursorPointer)).Tooltip(tr.HighlightNone)
-				if sw.s.Accent == settings.AccentNone {
-					// TODO(mygo 1.0): .Border is an attribute now: put s.Border(…) in the element's Style, given a signal or a function of the state
-					none.Border(2, t.Text)
-				} else {
-					// TODO(mygo 1.0): .Border is an attribute now: put s.Border(…) in the element's Style, given a signal or a function of the state
-					none.Border(1, t.Border)
-				}
-				none.Draw(func(p *ui.Painter, r ui.Rect) {
-					p.StrokePath(new(ui.Path).MoveTo(r.X+4, r.Y+4).LineTo(r.X+r.W-4, r.Y+r.H-4), 1.5, t.TextMuted)
-				})
-				// TODO(mygo 1.0): this handler changes sw.s.Accent, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
-				none.OnClick(func() {
-					sw.s.Accent = settings.AccentNone
-					sw.apply()
+				swatch(settings.AccentNone, style.Palette.Surface, tr.HighlightNone).Draw(func(p *ui.Painter, r ui.Rect) {
+					p.StrokePath(new(ui.Path).MoveTo(r.X+4, r.Y+4).LineTo(r.X+r.W-4, r.Y+r.H-4), 1.5, style.Palette.TextMuted)
 				})
 				for _, a := range accents {
-					el := swatch(a.value, a.color, sw.s.Accent == a.value)
-					if el.Tooltip(a.name(tr)).Clicked() {
-						sw.s.Accent = a.value
-						sw.apply()
-					}
+					swatch(a.value, a.color, a.name(tr))
 				}
 			})
 		})
@@ -926,90 +1064,42 @@ func (sw *settingsWindow) highlightRow(f form, tr *i18n.Strings) {
 func (sw *settingsWindow) stagePane(f form, tr *i18n.Strings) {
 	def := settings.Default()
 	f.section("", func() {
-		f.row(tr.HideInactive, tr.HideInactiveDesc, func() {
-			// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep sw.s.HideInactive in a *ui.Signal and pass it
-			// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
-			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if ui.Switch(&sw.s.HideInactive).Changed() {
-				sw.apply()
-			}
+		f.row(tr.HideInactive, tr.HideInactiveDesc, func() { f.toggle(&sw.s.HideInactive, tr.HideInactive) })
+		// While windows are not hidden, the rows under it say so rather
+		// than what they do.
+		f.child(&sw.s.HideInactive, tr.ClickDesktop, tr.ClickDesktopDesc, tr.ClickDesktopNeedsHide, func(f form) {
+			f.toggle(&sw.s.ClickDesktopClears, tr.ClickDesktop)
 		})
-		desc := tr.ClickDesktopDesc
-		if !sw.s.HideInactive {
-			desc = tr.ClickDesktopNeedsHide
-		}
-		f.child(sw.s.HideInactive, tr.ClickDesktop, desc, func(f form) {
-			// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep sw.s.ClickDesktopClears in a *ui.Signal and pass it
-			// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
-			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if ui.Switch(&sw.s.ClickDesktopClears).Disabled(f.disabled).Changed() {
-				sw.apply()
-			}
-		})
-		desc = tr.MinimizeToStripDesc
-		if !sw.s.HideInactive {
-			desc = tr.ClickDesktopNeedsHide
-		}
-		f.child(sw.s.HideInactive, tr.MinimizeToStrip, desc, func(f form) {
-			// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep sw.s.MinimizeToStrip in a *ui.Signal and pass it
-			// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
-			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if ui.Switch(&sw.s.MinimizeToStrip).Disabled(f.disabled).Changed() {
-				sw.apply()
-			}
+		f.child(&sw.s.HideInactive, tr.MinimizeToStrip, tr.MinimizeToStripDesc, tr.ClickDesktopNeedsHide, func(f form) {
+			f.toggle(&sw.s.MinimizeToStrip, tr.MinimizeToStrip)
 		})
 	})
 	f.section(tr.Grouping, func() {
-		f.row(tr.SplitWindows, tr.SplitWindowsDesc, func() {
-			// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep sw.s.SplitWindows in a *ui.Signal and pass it
-			// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
-			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if ui.Switch(&sw.s.SplitWindows).Changed() {
-				sw.apply()
-			}
-		})
+		f.row(tr.SplitWindows, tr.SplitWindowsDesc, func() { f.toggle(&sw.s.SplitWindows, tr.SplitWindows) })
 	})
 	// The apps whose windows share a card all the same.
 	sw.apps(f, tr, appList{
-		title:   tr.KeepTogether,
-		tip:     &tip{lead: tr.KeepTogetherTip},
-		entries: sw.s.KeepTogether,
-		empty:   tr.KeepTogetherEmpty,
-		has:     sw.s.KeptTogether,
-		add:     func(exe string) { sw.s = sw.s.WithKeepTogether(exe, true) },
-		remove: func(e string) {
-			sw.s.KeepTogether = slices.DeleteFunc(slices.Clone(sw.s.KeepTogether), func(x string) bool { return x == e })
-		},
+		title: tr.KeepTogether,
+		tip:   &tip{lead: tr.KeepTogetherTip},
+		list:  &sw.s.KeepTogether,
+		empty: tr.KeepTogetherEmpty,
+		has:   func(exe string) bool { return sw.s.KeptTogether(exe) },
+		add:   func(exe string) { sw.s = sw.s.WithKeepTogether(exe, true) },
 	})
+	quality := mirrorOf(sw, &sw.s.Quality, func() int { return slices.Index(qualities, sw.s.Quality) })
+	chosen := func(q int) func() bool { return func() bool { return quality.Get() == q } }
 	f.section(tr.Animation, func() {
 		f.row(tr.FlightSpeed, tr.FlightSpeedDesc, func() {
 			times := func(v float64) string { return fmt.Sprintf("%.1f×", v) }
-			if f.slider(tr, &sw.s.FlightSpeed, settings.MinFlightSpeed, settings.MaxFlightSpeed, 0, def.FlightSpeed, times) {
-				sw.apply()
-			}
+			f.slider(&sw.s.FlightSpeed, settings.MinFlightSpeed, settings.MaxFlightSpeed, 0, def.FlightSpeed, times, sw.apply)
 		})
 		f.row(tr.Quality, tr.QualityDesc, func() {
-			// TODO(mygo 1.0): ui.Segmented takes a signal in 1.0, not a pointer: keep sw.quality in a *ui.Signal and pass it
-			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if ui.Segmented(&sw.quality, tr.Low, tr.Medium, tr.High).Changed() {
-				sw.s.Quality = qualities[sw.quality]
+			segmented(quality, func(q int) {
+				sw.s.Quality = qualities[q]
 				sw.apply()
-			}
-		}, option{tr.Low, tr.LowDesc, sw.quality == 0}, option{tr.Medium, tr.MediumDesc, sw.quality == 1}, option{tr.High, tr.HighDesc, sw.quality == 2})
-		f.row(tr.LightFlights, tr.LightFlightsDesc, func() {
-			// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep sw.s.LightFlights in a *ui.Signal and pass it
-			// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
-			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if ui.Switch(&sw.s.LightFlights).Changed() {
-				sw.apply()
-			}
-		})
+			}, tr.Low, tr.Medium, tr.High)
+		}, option{tr.Low, tr.LowDesc, chosen(0)}, option{tr.Medium, tr.MediumDesc, chosen(1)}, option{tr.High, tr.HighDesc, chosen(2)})
+		f.row(tr.LightFlights, tr.LightFlightsDesc, func() { f.toggle(&sw.s.LightFlights, tr.LightFlights) })
 	})
 }
 
@@ -1056,13 +1146,12 @@ func (sw *settingsWindow) appItems(entries []string, tr *i18n.Strings) []appItem
 
 // appList is a list of apps the settings keep, as the companions.
 type appList struct {
-	title   string
-	tip     *tip
-	entries []string
-	empty   string                // shown when there are none
-	has     func(exe string) bool // whether the app of an executable is listed
-	add     func(exe string)
-	remove  func(entry string)
+	title string
+	tip   *tip
+	list  *[]string             // the setting, a field of sw.s
+	empty string                // shown when there are none
+	has   func(exe string) bool // whether the app of an executable is listed
+	add   func(exe string)
 }
 
 // apps shows a list of apps to remove them from, and adds to it from the
@@ -1070,68 +1159,64 @@ type appList struct {
 // The button that adds one is at the head of the list, where the eye is
 // when the list is empty or long.
 func (sw *settingsWindow) apps(f form, tr *i18n.Strings, l appList) {
-	c := ui.Current()
-	t := f.t
 	add := func() {
 		ui.MenuButton(tr.AddCompanion, func(m *ui.Menu) {
 			for _, g := range sw.running() {
-				if exe := g.front().Exe; !l.has(exe) && m.Item(g.name).Chosen() {
-					l.add(exe)
-					sw.apply()
+				if exe := g.front().Exe; !l.has(exe) {
+					m.Item(g.name).OnClick(func() {
+						l.add(exe)
+						sw.apply()
+					})
 				}
 			}
 			m.Separator()
-			if m.Item(tr.Browse).Chosen() {
-				sw.browse(tr, l.add)
-			}
+			m.Item(tr.Browse).OnClick(func() { sw.browse(tr, l.add) })
 		})
 	}
+	// The rows are made anew as the list changes, and only they: the
+	// button that adds to it, at the head, stays.
+	listed := mirrorOf(sw, l.list, func() string { return strings.Join(*l.list, "\x00") })
 	f.group(l.title, l.tip, func() {
-		items := sw.appItems(l.entries, tr)
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		if len(items) == 0 {
-			// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Text(l.empty).Style(style.FontSize(12), style.TextColor(t.TextMuted), style.Padding(14, rowPadX))
-		}
-		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		for _, it := range items {
-			ui.Row().Key(it.entry).Style(style.Padding(7, rowPadX), style.Gap(10), style.Align(style.Center)).Children(func() {
-				if it.icon != nil {
-					ui.Image(it.icon).Size(24, 24)
-				} else {
-					ui.Box().Size(24, 24).Style(style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-						// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.Icon(appIcon).Style(style.FontSize(20), style.TextColor(t.TextMuted))
-					})
-				}
-				ui.Column().Style(style.Grow(1), style.Shrink(1), style.Gap(2)).Children(func() {
-					ui.Text(it.name).Style(style.SingleLine(true))
-					// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Text(it.detail).Style(style.FontSize(12), style.TextColor(t.TextMuted), style.SingleLine(true)).Tooltip(it.detail)
-				})
-				// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-				c.Key(it.entry)
-				ui.Button("").Label(tr.Remove).Tooltip(tr.Remove).Children(func() { ui.Icon(removeIcon).Style(style.FontSize(14)) }).OnClick(func() {
-					l.remove(it.entry)
-					sw.apply()
-				})
-			})
-		}
+		ui.DynamicOn(listed.Get, func(string) { sw.appRows(l, tr) })
 	}, add)
+}
+
+// appRows lists the apps of l, each with the button that removes it.
+func (sw *settingsWindow) appRows(l appList, tr *i18n.Strings) {
+	items := sw.appItems(*l.list, tr)
+	if len(items) == 0 {
+		ui.Text(l.empty).Style(style.FontSize(12), muted, style.Padding(14, rowPadX))
+	}
+	for _, it := range items {
+		ui.Row().Style(style.Padding(7, rowPadX), style.Gap(10), style.Align(style.Center)).Children(func() {
+			if it.icon != nil {
+				ui.Image(it.icon).Style(style.Width(24), style.Height(24))
+			} else {
+				ui.Box().Style(style.Width(24), style.Height(24), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+					ui.Icon(appIcon).Style(style.FontSize(20), muted)
+				})
+			}
+			ui.Column().Style(style.Grow(1), style.Shrink(1), style.Gap(2)).Children(func() {
+				ui.Text(it.name).Style(singleRow)
+				ui.Text(it.detail).Style(style.FontSize(12), muted, singleRow).Tooltip(it.detail)
+			})
+			ui.Button("").Label(tr.Remove).Tooltip(tr.Remove).OnClick(func() {
+				*l.list = slices.DeleteFunc(slices.Clone(*l.list), func(x string) bool { return x == it.entry })
+				sw.apply()
+			}).Children(func() { ui.Icon(removeIcon).Style(style.FontSize(14)) })
+		})
+	}
 }
 
 // companionsPane lists the companions.
 func (sw *settingsWindow) companionsPane(f form, tr *i18n.Strings) {
 	sw.apps(f, tr, appList{
-		title:   tr.CompanionLabel,
-		tip:     &tip{lead: tr.CompanionTip},
-		entries: sw.s.Companions,
-		empty:   tr.CompanionsEmpty,
-		has:     sw.s.Companion,
-		add:     func(exe string) { sw.s = sw.s.WithCompanion(exe, true) },
-		remove: func(e string) {
-			sw.s.Companions = slices.DeleteFunc(slices.Clone(sw.s.Companions), func(x string) bool { return x == e })
-		},
+		title: tr.CompanionLabel,
+		tip:   &tip{lead: tr.CompanionTip},
+		list:  &sw.s.Companions,
+		empty: tr.CompanionsEmpty,
+		has:   func(exe string) bool { return sw.s.Companion(exe) },
+		add:   func(exe string) { sw.s = sw.s.WithCompanion(exe, true) },
 	})
 }
 
@@ -1151,71 +1236,81 @@ func (sw *settingsWindow) browse(tr *i18n.Strings, add func(exe string)) {
 	}()
 }
 
+// releaseLine is what the about pane says of the last check for updates:
+// whether checks are on, the newer release if there is one, whether the
+// last check could not tell, and the latest version it found.
+type releaseLine struct {
+	checks, unknown bool
+	newer           update.Release
+	published       string
+}
+
+// release is the about pane's line as the app's state has it now, and
+// follows it (redraw, sync).
+func (sw *settingsWindow) release() releaseLine {
+	sw.news.Get()
+	a := sw.a
+	k := releaseLine{checks: a.settings.CheckUpdates, unknown: a.unchecked(), published: a.published.Version}
+	if r, ok := a.newer(); ok {
+		k.newer = r
+	}
+	return k
+}
+
 // aboutPane is the app's own page, as the About window of a Mac app: who
 // it is, which version, and where it lives.
 func (sw *settingsWindow) aboutPane(f form, tr *i18n.Strings) {
-	t := f.t
+	small := style.FontSize(12)
 	ui.Column().Style(style.Align(style.Center), style.Gap(4), style.Margin(20, 0, 8, 0)).Children(func() {
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if sw.icon0 != nil {
-			ui.Image(sw.icon0).Size(64, 64).Style(style.Margin(0, 0, 6, 0))
+			ui.Image(sw.icon0).Style(style.Width(64), style.Height(64), style.Margin(0, 0, 6, 0))
 		}
 		ui.Text(tr.AppName).Style(style.FontSize(20), style.FontWeight(style.Bold))
-		// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Text(tr.Tagline).Style(style.TextColor(t.TextMuted), style.TextAlign(style.Center))
-		// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Textf(tr.Version, mygo.App.Version()).Style(style.FontSize(12), style.TextColor(t.TextMuted), style.Margin(6, 0, 0, 0))
+		ui.Text(tr.Tagline).Style(muted, style.TextAlign(style.Center))
+		ui.Text(fmt.Sprintf(tr.Version, mygo.App.Version())).Style(small, muted, style.Margin(6, 0, 0, 0))
 		// The version released last, as the last check found it: with a
 		// red dot and the way to it when it is newer than the one running,
 		// and with a way to ask again now rather than at the next check.
-		// Nothing of it shows while checks are off.
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		if sw.a.settings.CheckUpdates {
+		// Nothing of it shows while checks are off. The line is made anew
+		// as what it says changes, not as a check merely starts or ends.
+		ui.DynamicOn(sw.release, func(k releaseLine) {
+			if !k.checks {
+				return
+			}
 			ui.Row().Style(style.Align(style.Center), style.Gap(6)).Children(func() {
-				if r, ok := sw.a.newer(); ok {
-					ui.Box().Size(8, 8).Style(style.Radius(4), style.Background(uiDotColor))
-					ui.Textf(tr.LatestVersion, r.Version).Style(style.FontSize(12))
-					ui.Link(tr.Download, r.URL).Style(style.FontSize(12), style.Margin(0, 0, 0, 4))
-				} else if sw.a.unchecked() {
-					// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Text(tr.UpdateUnknown).Style(style.FontSize(12), style.TextColor(t.TextMuted))
-					ui.Link(tr.SeeReleases, update.ReleasesURL).Style(style.FontSize(12))
-				} else if v := sw.a.published.Version; v != "" {
-					// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Textf(tr.LatestVersion, v).Style(style.FontSize(12), style.TextColor(t.TextMuted))
+				if k.newer.Version != "" {
+					ui.Box().Style(style.Width(8), style.Height(8), style.Radius(4), style.Background(uiDotColor))
+					ui.Text(fmt.Sprintf(tr.LatestVersion, k.newer.Version)).Style(small)
+					ui.Link(tr.Download, k.newer.URL).Style(small, style.Margin(0, 0, 0, 4))
+				} else if k.unknown {
+					ui.Text(tr.UpdateUnknown).Style(small, muted)
+					ui.Link(tr.SeeReleases, update.ReleasesURL).Style(small)
+				} else if k.published != "" {
+					ui.Text(fmt.Sprintf(tr.LatestVersion, k.published)).Style(small, muted)
 				}
 				// A check on its way is not asked for twice: the button
 				// greys out until it comes back.
-				ui.Button("").Label(tr.CheckNow).Tooltip(tr.CheckNow).Disabled(sw.a.checking).Children(func() {
-					// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Icon(refreshIcon).Style(style.FontSize(14), style.TextColor(t.TextMuted))
-				}).OnClick(func() {
-					sw.a.checkUpdate()
+				checking := func() bool {
+					sw.news.Get()
+					return sw.a.checking
+				}
+				ui.Button("").Label(tr.CheckNow).Tooltip(tr.CheckNow).Disabled(checking).OnClick(sw.a.checkUpdate).Children(func() {
+					ui.Icon(refreshIcon).Style(style.FontSize(14), muted)
 				})
 			})
-		}
+		})
 		ui.Row().Style(style.Gap(16), style.Margin(10, 0, 0, 0)).Children(func() {
 			ui.Link(tr.Website, repo)
 			ui.Link(tr.Issues, repo+"/issues")
 		})
-		// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Text(tr.Privacy).Style(style.FontSize(12), style.TextColor(t.TextMuted), style.Margin(16, 0, 0, 0))
+		ui.Text(tr.Privacy).Style(small, muted, style.Margin(16, 0, 0, 0))
 		ui.Row().Style(style.Gap(6)).Children(func() {
-			// TODO(mygo 1.0): .TextColor(t.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Text(tr.Copyright).Style(style.FontSize(12), style.TextColor(t.TextMuted))
-			ui.Link(tr.License, repo+"/blob/main/LICENSE").Style(style.FontSize(12))
+			ui.Text(tr.Copyright).Style(small, muted)
+			ui.Link(tr.License, repo+"/blob/main/LICENSE").Style(small)
 		})
 	})
 	f.section("", func() {
-		f.row(tr.CheckUpdates, tr.CheckUpdatesDesc, func() {
-			// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep sw.s.CheckUpdates in a *ui.Signal and pass it
-			// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
-			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if ui.Switch(&sw.s.CheckUpdates).Changed() {
-				sw.apply()
-			}
-		})
+		f.row(tr.CheckUpdates, tr.CheckUpdatesDesc, func() { f.toggle(&sw.s.CheckUpdates, tr.CheckUpdates) })
 	})
 }
 

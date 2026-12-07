@@ -4,6 +4,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/e1roy/stage_manager_for_windows/internal/catalog"
 	"github.com/e1roy/stage_manager_for_windows/internal/settings"
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
 	"github.com/egoist/mygo"
@@ -22,6 +23,7 @@ type strip struct {
 	a    *App
 	d    *display
 	win  *mygo.Window
+	v    *surface
 	hwnd winapi.HWND
 	bar  winapi.AppBar
 
@@ -46,6 +48,22 @@ type strip struct {
 	hits         []ui.Rect // the cards, in DIPs of the window, as last drawn
 	footerHit    ui.Rect   // the band the overview's button shows in, likewise
 	lineupHit    ui.Rect   // the list of the stage's windows, likewise
+	// reveal is how far it has slid in or out, which the cards and the
+	// list slide with; viewSize is its window's size.
+	reveal   *ui.Animated
+	viewSize func() ui.Size
+	// keys are the keys of its cards in the order they are drawn, and
+	// boxes their slots, as the layout last laid them out (layoutPass);
+	// list and listed are the list of the stage's windows, laid out, and
+	// those windows, and empty that no card shows.
+	keys   []string
+	boxes  map[string]ui.Rect
+	list   lineupLayout
+	listed []catalog.Window
+	empty  bool
+	// thumbWant is where the list last wanted DWM's pictures of its
+	// windows, for them to slide with the strip.
+	thumbWant map[winapi.HWND]thumbAt
 	// previous is the first app of the set the stage last left, whose
 	// card is marked, as the view last found it; "" for none.
 	previous string
@@ -80,7 +98,7 @@ var (
 )
 
 func newStrip(a *App, d *display) *strip {
-	s := &strip{a: a, d: d}
+	s := &strip{a: a, d: d, v: newSurface()}
 	s.win = mygo.NewFlyout(mygo.FlyoutOptions{
 		Tray:    a.tray,
 		Hidden:  true,
@@ -311,7 +329,7 @@ func (s *strip) approach(cur winapi.Point) {
 		return
 	}
 	s.near = near
-	s.win.Invalidate()
+	s.redrawFront()
 }
 
 func (s *strip) setShown(v bool) {
@@ -326,7 +344,22 @@ func (s *strip) setShown(v bool) {
 		s.applyBounds()
 	}
 	s.away = false
-	s.win.Invalidate()
+	// The cards slide with the strip as it is: no card draws anew.
+	s.v.relayoutSoon()
+	s.redrawFront()
+}
+
+// redrawFront draws the strip's overview panel and list of the stage's
+// windows again, which change apart from the cards.
+func (s *strip) redrawFront() { s.v.redrawRegion(stripFront) }
+
+// redrawFronts draws the panel and the list of every strip again.
+func (a *App) redrawFronts() {
+	for _, d := range a.displays {
+		if d.strip != nil {
+			d.strip.redrawFront()
+		}
+	}
 }
 
 func (s *strip) holdOpen(d time.Duration) {
@@ -367,6 +400,8 @@ func (s *strip) hardEdge(p winapi.Point) bool {
 // overview's button: the strip takes the pointer there.
 func (s *strip) over(p winapi.Point) bool {
 	x, y := s.toLocal(p)
+	// The hits are where the cards rest; the strip slides them.
+	x -= s.revealAt()
 	const slop = 6
 	for _, r := range s.hits {
 		if inside(r, x, y, slop) {

@@ -179,6 +179,7 @@ func (t *ovTile) at(e float64) (pose, float32, shade) {
 type overview struct {
 	a      *App
 	win    *mygo.Window
+	v      *surface
 	hwnd   winapi.HWND
 	d      *display // the display it shows, until it hides
 	groups []*group // that display's apps as it opened
@@ -199,7 +200,7 @@ type overview struct {
 }
 
 func newOverview(a *App) *overview {
-	o := &overview{a: a}
+	o := &overview{a: a, v: newSurface()}
 	// Focusable, it takes the keyboard for Escape, and closes as another
 	// window is activated: MyGo dismisses a focusable flyout that loses the
 	// activation, as it dismisses a menu, and OnClose takes that for the
@@ -481,8 +482,7 @@ func (o *overview) begin(ws []catalog.Window) {
 	if winapi.Foreground() != o.hwnd {
 		winapi.Activate(o.hwnd)
 	}
-	// TODO(mygo 1.0): w.Invalidate() only repaints in 1.0, and runs no view again: keep what the view shows in signals, and set them (from a goroutine, in c.Post or w.Update)
-	o.win.Invalidate()
+	o.v.redraw()
 	gen := o.gen
 	after(overviewTimeout, func() {
 		// It never drew: rather than leave an invisible window over the
@@ -508,8 +508,7 @@ func (o *overview) takeOff() {
 	}
 	d.inOverview = true
 	a.redraw()
-	// TODO(mygo 1.0): w.Invalidate() only repaints in 1.0, and runs no view again: keep what the view shows in signals, and set them (from a goroutine, in c.Post or w.Update)
-	o.win.Invalidate()
+	o.v.redraw()
 }
 
 // eased is how far, eased, the overview is through its move at now.
@@ -628,8 +627,7 @@ func (o *overview) close(pick *ovTile) {
 	o.to(ovClosing)
 	o.start = time.Time{}
 	o.gen++
-	// TODO(mygo 1.0): w.Invalidate() only repaints in 1.0, and runs no view again: keep what the view shows in signals, and set them (from a goroutine, in c.Post or w.Update)
-	o.win.Invalidate()
+	o.v.redraw()
 	gen := o.gen
 	after(overviewTime+overviewTimeout, func() {
 		if o.gen == gen && o.phase == ovClosing {
@@ -693,8 +691,7 @@ func (o *overview) land() {
 		o.to(ovHidden)
 		o.d, o.tiles, o.badges = nil, nil, nil
 		// One last, empty frame, so that it never shows these again.
-		// TODO(mygo 1.0): w.Invalidate() only repaints in 1.0, and runs no view again: keep what the view shows in signals, and set them (from a goroutine, in c.Post or w.Update)
-		o.win.Invalidate()
+		o.v.redraw()
 		after(50*time.Millisecond, func() {
 			if o.phase == ovHidden {
 				o.win.Hide()
@@ -742,12 +739,36 @@ func (o *overview) screen(r ui.Rect) pose {
 }
 
 func (o *overview) view() {
+	if o.v == nil {
+		o.v = newSurface()
+	}
 	c := ui.Current()
 	c.Root().Style(style.Background(style.Transparent))
+	ui.Shortcut(0, ui.KeyEscape, func() {
+		if o.phase.live() {
+			post(func() { o.a.closeOverviews(nil) })
+		}
+	})
+	size := c.Size()
+	o.v.drawing(func() {
+		sz := size.Get()
+		o.draw(sz.Width, sz.Height)
+	})
+}
+
+// ovPart keys a value a window of the overview animates, and the targets
+// of the window (part "") and of its close button.
+type ovPart struct {
+	h    winapi.HWND
+	part string
+}
+
+func (o *overview) draw(w, h float32) {
+	v := o.v
 	if o.d == nil || len(o.tiles) == 0 {
 		return
 	}
-	now := c.Now()
+	now := v.now
 	if debugOn && o.phase.moving() {
 		t0 := time.Now()
 		p := 0.0
@@ -778,7 +799,7 @@ func (o *overview) view() {
 			o.start = now
 		}
 		if now.Sub(o.start) < overviewTime {
-			o.pace.frame(o.win)
+			o.pace.frame(v.redraw)
 		} else if o.phase == ovOpening {
 			o.frames.report(fmt.Sprintf("overview %s opens, %d windows", o.d.mon.Device, len(o.tiles)))
 			o.to(ovOpen)
@@ -796,17 +817,11 @@ func (o *overview) view() {
 	e := o.eased(now)
 	spread := o.spread(e)
 	live := o.phase.live()
-	// TODO(mygo 1.0): c.Shortcut is gone: use ui.Shortcut(mods, key, func() { … })
-	if live && c.Shortcut(0, ui.KeyEscape) {
-		post(func() { o.a.closeOverviews(nil) })
-	}
-	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
-	w, h := c.Size()
-	// TODO(mygo 1.0): .Background(style.RGBA(0, 0, 0, overviewDim*spread)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	bg := ui.Box().Key("dim").Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Background(style.RGBA(0, 0, 0, overviewDim*spread))).Size(w, h)
-	// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-	if live && bg.Clicked() {
-		post(func() { o.a.closeOverviews(nil) })
+	ui.Box().Style(pos(0, 0, w, h), style.Background(style.RGBA(0, 0, 0, overviewDim*spread)))
+	if live {
+		v.target("dim", ui.Rect{W: w, H: h}).click = func(ui.Modifiers) {
+			post(func() { o.a.closeOverviews(nil) })
+		}
 	}
 	// Front first, drawn the other way round; the window picked flies
 	// home above the others.
@@ -821,17 +836,13 @@ func (o *overview) view() {
 	if picked >= 0 {
 		o.drawTile(&o.tiles[picked], e, spread, live)
 	}
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if o.phase.closing() {
 		// The cards' icons come in over the second half, to be in place as
 		// the cards show.
 		op := float32(min(max(e*2-1, 0), 1))
 		for _, b := range o.badges {
 			x, y, bw, bh := o.local(b.at)
-			// TODO(mygo 1.0): .Left(x) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Top(y) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Opacity(op) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Opacity(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Image(b.icon).Key("badge:"+b.app).Style(style.Position(style.Absolute), style.Left(x), style.Top(y), style.Opacity(op)).Size(bw, bh)
+			ui.Image(b.icon).Style(pos(x, y, bw, bh), style.Opacity(op))
 		}
 	}
 }
@@ -839,37 +850,33 @@ func (o *overview) view() {
 // drawTile draws a window of the overview e of the way through its move,
 // spread out as far as spread says; live, it takes the pointer.
 func (o *overview) drawTile(t *ovTile, e float64, spread float32, live bool) {
+	v := o.v
+	part := func(p string) ovPart { return ovPart{t.w.HWND, p} }
+	key := part("")
 	at, op, sh := t.at(e)
 	x, y, w, h := o.local(at)
-	// TODO(mygo 1.0): .Left(x) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Top(y) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	el := ui.Box().Key(t.w.HWND).Style(style.Position(style.Absolute), style.Left(x), style.Top(y)).Size(w, h)
 	live = live && !t.closing
-	hovered := false
-	if live {
-		// TODO(mygo 1.0): .Cursor is an attribute now: put s.Cursor(…) in the element's Style, given a signal or a function of the state
-		el = el.Cursor(style.CursorPointer)
-		// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-		hovered = el.Hovered()
-		el.OnClick(func() {
-			post(func() { o.a.closeOverviews(t) })
-		})
-	}
+	// Its close button is the window's too.
+	hovered := live && (v.hovered(key) || v.hovered(part("close")))
 	ring, lift := float32(0), float32(1)
 	if hovered {
 		ring, lift = 1, 1.025
 	}
-	// TODO(mygo 1.0): animations keyed on an element are gone: make an animated value once (ui.AnimateTo, ui.Spring) or animate the element's style with ui.Animate(…)
-	ring = el.AnimateTo("ring", ring, fadeQuick)
-	lift = el.AnimateTo("lift", lift, ui.Snappy)
+	ring = v.to(part("ring"), ring, fadeQuick)
+	lift = v.to(part("lift"), lift, ui.Snappy)
 	// A window asked to close shrinks a little as it fades away.
-	gone := el.AnimateTo("gone", b2f(t.closing), fadeQuick)
+	gone := v.to(part("gone"), b2f(t.closing), fadeQuick)
 	op *= 1 - gone
 	lift *= 1 - 0.08*gone
-	// TODO(mygo 1.0): transforms are attributes in 1.0 (s.X, s.Y, s.Scale, s.Rotate…, or s.Pose(s.Transform{…})), animated with ui.Animate(…); ui.Transforms([]s.Transform{…}) composes them in the order given, as the calls did
-	// TODO(mygo 1.0): a transform's origin is an attribute in 1.0 (s.Origin(x, y), fractions of the box, its center when not set)
-	el.TransformOrigin(0.5, 0.5).Scale(lift, lift)
-	closer := el.AnimateTo("closer", b2f(hovered), fadeQuick)
+	if live {
+		// It takes the pointer where it shows, grown about its middle.
+		tg := v.target(key, grown(ui.Rect{X: x, Y: y, W: w, H: h}, lift, x+w/2, y+h/2))
+		tg.cursor = style.CursorPointer
+		tg.click = func(ui.Modifiers) {
+			post(func() { o.a.closeOverviews(t) })
+		}
+	}
+	closer := v.to(part("closer"), b2f(hovered), fadeQuick)
 	// Cards turn about their outer edge: a negative tilt is a card of a
 	// strip on the right, turned about its right edge.
 	originX := float32(0)
@@ -878,56 +885,40 @@ func (o *overview) drawTile(t *ovTile, e float64, spread float32, live bool) {
 	}
 	radius := tileRadius(h)
 	iconSize := min(max(h*0.2, 26), 48)
-	el.Children(func() {
-		var pane ui.Element
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+	turned := style.Of(sh.shadow(), style.Origin(originX, 0.5), style.RotateY(at.tilt), style.Perspective(cardPerspective), style.Opacity(op))
+	ui.Box().Style(pos(x, y, w, h), style.Scale(lift)).Children(func() {
 		if t.still != nil {
-			// TODO(mygo 1.0): .Radius(radius) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			pane = ui.Image(t.still).Fit(ui.FillBox).Key("still").Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Radius(radius)).Size(w, h)
+			ui.Image(t.still).Fit(ui.FillBox).Style(pos(0, 0, w, h), style.Radius(radius), turned)
 		} else {
 			// No still: a frosted pane with the app's icon, as its card shows it.
-			// TODO(mygo 1.0): .Radius(radius) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			pane = frosted(ui.Column().Key("pane").Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Radius(radius)).Size(w, h)).Style(style.Align(style.Center), style.Justify(style.Center))
-			pane.Children(func() {
+			ui.Column().Style(pos(0, 0, w, h), style.Radius(radius), frostedLook, style.Align(style.Center), style.Justify(style.Center), turned).Children(func() {
 				if t.icon != nil {
 					sz := min(h*0.32, 72)
-					ui.Image(t.icon).Size(sz, sz).Style(style.Opacity(0.9))
+					ui.Image(t.icon).Style(style.Width(sz), style.Height(sz), style.Opacity(0.9))
 				}
 			})
 		}
-		// TODO(mygo 1.0): .Opacity(op) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Opacity(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): 3D transforms are attributes in 1.0 (s.Perspective)
-		// TODO(mygo 1.0): 3D transforms are attributes in 1.0 (s.RotateY), with s.Perspective
-		sh.cast(pane).TransformOrigin(originX, 0.5).RotateY(at.tilt).Perspective(cardPerspective).Style(style.Opacity(op))
 		if ring > 0.01 {
-			// TODO(mygo 1.0): .Radius(radius + 3) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Opacity(ring * op) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Opacity(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Box().Key("ring").Style(style.Position(style.Absolute), style.Left(-3), style.Top(-3), style.Radius(radius+3), style.BorderWidth(3), style.BorderColor(ringColor), style.Opacity(ring*op)).Size(w+6, h+6)
-
+			ui.Box().Style(pos(-3, -3, w+6, h+6), style.Radius(radius+3), style.BorderWidth(3), style.BorderColor(ringColor), style.Opacity(ring*op))
 		}
 		if live && closer > 0.01 {
-			o.closeButton(t, w, h, closer*op)
+			o.closeButton(t, x, y, w, h, lift, closer*op)
 		}
 		// The app's icon sits on the bottom edge of its windows spread out,
 		// and its title shows under the one the pointer is on.
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if t.icon != nil && t.still != nil {
-			// TODO(mygo 1.0): .Left((w - iconSize) / 2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Top(h - iconSize*0.6) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Opacity(spread * op) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Opacity(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Image(t.icon).Key("icon").Style(style.Position(style.Absolute), style.Left((w-iconSize)/2), style.Top(h-iconSize*0.6), style.Opacity(spread*op)).Size(iconSize, iconSize)
+			ui.Image(t.icon).Style(pos((w-iconSize)/2, h-iconSize*0.6, iconSize, iconSize), style.Opacity(spread*op))
 		}
 		if ring > 0.01 {
 			title := t.w.Title
 			if title == "" {
 				title = t.name
 			}
-			// TODO(mygo 1.0): .Top(h + iconSize*0.4 + 6) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Row().Key("title").Style(style.Position(style.Absolute), style.Left(-80), style.Top(h+iconSize*0.4+6), style.Align(style.Center), style.Justify(style.Center), style.Opacity(ring*spread)).Size(w+160, 26).
-				Children(func() {
-					// TODO(mygo 1.0): .MaxWidth(w + 160) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MaxWidth(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Text(title).Style(style.FontSize(12), style.FontWeight(style.Bold), style.TextColor(white), style.MaxLines(1), style.MaxWidth(w+160), style.Background(pillColor), style.Padding(4, 10), style.Radius(12))
-				})
+			ui.Row().Style(pos(-80, h+iconSize*0.4+6, w+160, 26), style.Align(style.Center), style.Justify(style.Center),
+				style.Opacity(ring*spread)).Children(func() {
+				ui.Text(title).Style(style.FontSize(12), style.FontWeight(style.Bold), style.TextColor(white), style.MaxLines(1),
+					style.MaxWidth(w+160), style.Background(pillColor), style.Padding(4, 10), style.Radius(12))
+			})
 		}
 	})
 }
@@ -937,52 +928,44 @@ func (o *overview) drawTile(t *ovTile, e float64, spread float32, live bool) {
 // them.
 func tileRadius(h float32) float32 { return max(min(h*0.03, 10), 3) }
 
-// closeButton draws the button in the top right corner of tile t, w by h
-// DIPs, that closes its window: the block of a title bar's close button,
-// as wide as the bar is tall, dark and translucent until the pointer sets
-// it on it, when it turns the red Windows turns it. It shows only on the
-// window under the pointer, so that the windows spread out stay as
-// uncluttered as Mission Control's.
-func (o *overview) closeButton(t *ovTile, w, h, op float32) {
+// closeButton draws the button in the top right corner of tile t, at x, y
+// and w by h DIPs and grown lift times about its middle, that closes its
+// window: the block of a title bar's
+// close button, as wide as the bar is tall, dark and translucent until the
+// pointer sets it on it, when it turns the red Windows turns it. It shows
+// only on the window under the pointer, so that the windows spread out
+// stay as uncluttered as Mission Control's.
+func (o *overview) closeButton(t *ovTile, x, y, w, h, lift, op float32) {
+	v := o.v
+	key := ovPart{t.w.HWND, "close"}
 	height := min(max(min(h, w)*0.2, overviewCloseSize), overviewCloseMax)
 	width := min(height*1.3, w*0.4)
 	// Flush with the corner, rounded as the window it covers is at its
 	// top right, so that it never shows outside it.
 	corner := tileRadius(h)
-	// TODO(mygo 1.0): .Left(w - width) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	btn := ui.Box().Key("close").Style(style.Position(style.Absolute), style.Left(w-width), style.Top(0), style.Cursor(style.CursorPointer)).Size(width, height).
-		Label(o.a.tr().CloseWindow)
-	btn.OnClick(func() {
+	// It shows grown with the window, about the window's middle.
+	tg := v.target(key, grown(ui.Rect{X: x + w - width, Y: y, W: width, H: height}, lift, x+w/2, y+h/2))
+	tg.cursor = style.CursorPointer
+	tg.click = func(ui.Modifiers) {
 		gen := o.gen
 		post(func() {
 			if o.gen == gen {
 				o.closeWindow(t)
 			}
 		})
-	})
-	// TODO(mygo 1.0): animations keyed on an element are gone: make an animated value once (ui.AnimateTo, ui.Spring) or animate the element's style with ui.Animate(…)
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	hot := btn.AnimateTo("hot", b2f(btn.Hovered()), fadeQuick)
-	// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
-	press := btn.AnimateTo("press", 1-0.12*b2f(btn.Pressed()), ui.Snappy)
-	// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
-	bg := closeRest.Mix(closeRed, hot).Mix(style.RGB(0, 0, 0), 0.12*b2f(btn.Pressed()))
-	// TODO(mygo 1.0): .Opacity is an attribute now: put s.Opacity(…) in the element's Style, given a signal or a function of the state
-	// TODO(mygo 1.0): transforms are attributes in 1.0 (s.X, s.Y, s.Scale, s.Rotate…, or s.Pose(s.Transform{…})), animated with ui.Animate(…); ui.Transforms([]s.Transform{…}) composes them in the order given, as the calls did
-	// TODO(mygo 1.0): a transform's origin is an attribute in 1.0 (s.Origin(x, y), fractions of the box, its center when not set)
-	// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-	// TODO(mygo 1.0): .Radius is an attribute now: put s.Radius(…) in the element's Style, given a signal or a function of the state
-	btn.Radius(0, corner, 0, 3).Background(bg).TransformOrigin(0.5, 0.5).Scale(press, press).Style(ui.LiveOpacity(op))
+	}
+	pressed := v.pressed(key)
+	hot := v.to(ovPart{t.w.HWND, "close.hot"}, b2f(v.hovered(key)), fadeQuick)
+	press := v.to(ovPart{t.w.HWND, "close.press"}, 1-0.12*b2f(pressed), ui.Snappy)
+	bg := closeRest.Mix(closeRed, hot).Mix(style.RGB(0, 0, 0), 0.12*b2f(pressed))
 	// An X of two bars crossed at the middle. Children are placed in the
 	// padding box, inside any border, so they center in what it leaves.
 	bar, thick := min(height, width)*0.55, max(height*0.1, 2)
-	btn.Children(func() {
-		for i, deg := range []float32{45, -45} {
-			// TODO(mygo 1.0): .Left((width - bar) / 2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Top((height - thick) / 2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Radius(thick / 2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Box().Key(i).Style(style.Position(style.Absolute), style.Left((width-bar)/2), style.Top((height-thick)/2), style.Radius(thick/2), style.Background(white)).Size(bar, thick).
-				TransformOrigin(0.5, 0.5).Rotate(deg)
+	ui.Box().Style(pos(w-width, 0, width, height), style.Radius(0, corner, 0, 3), style.Background(bg),
+		style.Scale(press), style.Opacity(op)).Label(o.a.tr().CloseWindow).Children(func() {
+		for _, deg := range []float32{45, -45} {
+			ui.Box().Style(pos((width-bar)/2, (height-thick)/2, bar, thick), style.Radius(thick/2),
+				style.Background(white), style.Rotate(deg))
 		}
 	})
 }
@@ -998,6 +981,5 @@ func (o *overview) closeWindow(t *ovTile) {
 	debugf("overview: close %x %q", t.w.HWND, t.w.Title)
 	t.closing = true
 	winapi.Close(t.w.HWND)
-	// TODO(mygo 1.0): w.Invalidate() only repaints in 1.0, and runs no view again: keep what the view shows in signals, and set them (from a goroutine, in c.Post or w.Update)
-	o.win.Invalidate()
+	o.v.redraw()
 }

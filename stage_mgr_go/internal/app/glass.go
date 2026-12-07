@@ -36,7 +36,6 @@ type glass struct {
 func panelFill(opacity, hot float32) style.Color {
 	rest := style.RGBA(18, 18, 22, opacity)
 	under := style.RGBA(52, 52, 62, min(1, opacity+0.15))
-	// TODO(mygo 1.0): .Mix is not in 1.0: see docs/ui/migration.md
 	return rest.Mix(under, hot)
 }
 
@@ -91,7 +90,7 @@ func (s *strip) frost(r winapi.Rect) {
 			if img != nil {
 				s.glass.bmp = ui.NewBitmap(img)
 			}
-			s.redraw()
+			s.redrawFront()
 			if h := s.joint(); h != nil {
 				h.redraw()
 			}
@@ -117,7 +116,7 @@ func (s *strip) reblur() {
 	blur := s.a.settings.PanelBlur
 	if raw == nil || blur <= 0 {
 		s.glass.bmp = nil
-		s.redraw()
+		s.redrawFront()
 		return
 	}
 	sigma := glassSigma(blur, s.scale)
@@ -128,7 +127,7 @@ func (s *strip) reblur() {
 				return
 			}
 			s.glass.bmp = ui.NewBitmap(img)
-			s.redraw()
+			s.redrawFront()
 			if h := s.joint(); h != nil {
 				h.redraw()
 			}

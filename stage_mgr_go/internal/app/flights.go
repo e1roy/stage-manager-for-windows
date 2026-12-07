@@ -122,14 +122,18 @@ func lerpShade(a, b shade, t float32) shade {
 }
 
 // cast gives el the shadow; the zero shade casts none.
-func (sh shade) cast(el ui.Element) ui.Element {
+func (sh shade) shadow() style.Attr {
+	var list []style.BoxShadow
 	if sh.ambient > 0 {
-		el = el.Shadow(0, 0, sh.ambientBlur, 0, style.RGBA(0, 0, 0, sh.ambient))
+		list = append(list, style.BoxShadow{Blur: sh.ambientBlur, Color: style.RGBA(0, 0, 0, sh.ambient)})
 	}
 	if sh.key > 0 {
-		el = el.Shadow(0, sh.keyY, sh.keyBlur, -sh.keyInset, style.RGBA(0, 0, 0, sh.key))
+		list = append(list, style.BoxShadow{Y: sh.keyY, Blur: sh.keyBlur, Spread: -sh.keyInset, Color: style.RGBA(0, 0, 0, sh.key)})
 	}
-	return el
+	if len(list) == 0 {
+		return style.Of()
+	}
+	return style.Shadow(list[0], list[1:]...)
 }
 
 // flight carries one window's still between the strip and the stage.
@@ -296,6 +300,7 @@ func lerpPose(a, b pose, e float64) pose {
 // it, under, shows the shadows apps draw in windows of their own.
 type layer struct {
 	win     *mygo.Window
+	v       *surface
 	hwnd    winapi.HWND
 	under   *mygo.Window
 	uhwnd   winapi.HWND
@@ -334,8 +339,8 @@ func (f *flights) layer(d *display) *layer {
 	if l != nil {
 		return l
 	}
-	l = &layer{framed: f.a.paintStrips, name: d.mon.Device}
-	pane := func(view func(*ui.Context)) (*mygo.Window, winapi.HWND) {
+	l = &layer{framed: f.a.paintStrips, name: d.mon.Device, v: newSurface()}
+	pane := func(view func()) (*mygo.Window, winapi.HWND) {
 		win := mygo.NewFlyout(mygo.FlyoutOptions{Tray: f.a.tray, Hidden: true, Width: 400, Height: 400, Content: ui.View(view)})
 		h := winapi.HWND(win.NativeHandle())
 		win.OnClose(func(e *mygo.CloseEvent) {
@@ -478,8 +483,8 @@ func (f *flights) cardPoses(d *display, ws []catalog.Window, live bool) map[wina
 	rest, _ := cardTilts(f.a.settings.Tilt)
 	for i, set := range d.sets {
 		tilt, lift := rest, float32(1)
-		if st := d.cards[set.key]; live && st != nil && st.lift > 0 {
-			tilt, lift = st.tilt, st.lift
+		if st := d.cards[set.key]; live && st != nil && st.an != nil {
+			tilt, lift = st.an.tilt.Peek(), st.an.lift.Peek()
 		}
 		card := l.cards[i]
 		for j, r := range set.stack(card, right) {
@@ -656,8 +661,7 @@ func (f *flights) run(d *display, departing, arriving []catalog.Window, from map
 		if l.trip == t {
 			l.release()
 			l.trip, l.list, l.badges = nil, nil, nil
-			// TODO(mygo 1.0): w.Invalidate() only repaints in 1.0, and runs no view again: keep what the view shows in signals, and set them (from a goroutine, in c.Post or w.Update)
-			l.win.Invalidate()
+			l.v.redraw()
 			f.hideLater(l)
 		}
 		done()
@@ -682,7 +686,7 @@ func (f *flights) run(d *display, departing, arriving []catalog.Window, from map
 			}
 		}
 		t.to(tripFlying)
-		l.win.Invalidate()
+		l.v.redraw()
 		// A switch asked for meanwhile takes over now that every window
 		// is on the layer.
 		if f.a.queued[d] != nil {
@@ -699,7 +703,7 @@ func (f *flights) run(d *display, departing, arriving []catalog.Window, from map
 		}
 		t.stoppedAt = at
 		l.badges = nil
-		l.win.Invalidate()
+		l.v.redraw()
 		stop()
 		if l.trip == t {
 			// Nothing flew on.
@@ -720,14 +724,14 @@ func (f *flights) run(d *display, departing, arriving []catalog.Window, from map
 			}
 		}
 		land()
-		l.win.Invalidate()
+		l.v.redraw()
 		after(landingDelay, finish)
 	}
 	l.list, l.trip = list, t
 	l.badges = f.landingIcons(d)
 	l.drag = nil // a dropped card's windows fly on from where they are
 	d.dropPoses = nil
-	l.win.Invalidate()
+	l.v.redraw()
 	// Should the layer not draw, the windows still change places.
 	after(takeOffDelay+t.span+flightTimeout, func() {
 		// A trip the layer no longer holds (drop, take-over) is over: its
@@ -903,7 +907,7 @@ func (f *flights) dragged(d *display, list []flight) {
 		l.dragGen++
 		// At the pace the display shows it: the strip draws a frame for
 		// every move of the pointer, many more.
-		l.pace.frame(l.win)
+		l.pace.frame(l.v.redraw)
 	}
 }
 
@@ -934,8 +938,7 @@ func (f *flights) clearDrag(d *display, delay time.Duration) {
 	clear := func() {
 		if l.dragGen == gen && l.drag != nil {
 			l.drag = nil
-			// TODO(mygo 1.0): w.Invalidate() only repaints in 1.0, and runs no view again: keep what the view shows in signals, and set them (from a goroutine, in c.Post or w.Update)
-			l.win.Invalidate()
+			l.v.redraw()
 			f.hideLater(l)
 		}
 	}
@@ -949,12 +952,20 @@ func (f *flights) clearDrag(d *display, delay time.Duration) {
 func lerp(a, b, t float64) float64 { return a + (b-a)*t }
 
 func (l *layer) view() {
+	if l.v == nil {
+		l.v = newSurface()
+	}
 	c := ui.Current()
 	c.Root().Style(style.Background(style.Transparent))
+	l.v.drawing(l.paint)
+}
+
+func (l *layer) paint() {
 	if l.framed != nil {
 		// Posted, it runs once this frame is done.
 		post(l.framed)
 	}
+	now := l.v.now
 	if debugOn {
 		t0 := time.Now()
 		if t := l.trip; t != nil && t.phase.flown() {
@@ -962,19 +973,18 @@ func (l *layer) view() {
 		}
 		if len(l.drag) > 0 {
 			// A card dragged out of a strip shows here, frame by frame.
-			l.frames.frame(c.Now(), "card dragged")
+			l.frames.frame(now, "card dragged")
 			l.frames.burst("flight layer " + l.name)
 			defer func() { l.frames.built(time.Since(t0)) }()
 		}
 	}
-	for i, f := range l.drag {
-		l.draw(i+len(l.list), f.still, f.from, 1, cardShade(float32(f.from.h/l.scale)), 0, 0)
+	for _, f := range l.drag {
+		l.draw(f.still, f.from, 1, cardShade(float32(f.from.h/l.scale)), 0, 0)
 	}
 	if len(l.list) == 0 || l.trip == nil {
 		return
 	}
 	t := l.trip
-	now := c.Now()
 	p := 0.0
 	switch t.phase {
 	case tripPending:
@@ -995,7 +1005,7 @@ func (l *layer) view() {
 			t.stats.frame(now, progress(p))
 		}
 		if p < 1 {
-			l.pace.frame(l.win)
+			l.pace.frame(l.v.redraw)
 		} else if t.to(tripArrived) {
 			if debugOn {
 				l.reportTrip(t)
@@ -1036,35 +1046,28 @@ func (l *layer) view() {
 		}
 		stills[i] = still{at, op, sh}
 	}
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if !cut {
 		for i, s := range stills {
-			l.draw(i, l.list[i].still, s.at, s.op, s.sh, 0, 0)
+			l.draw(l.list[i].still, s.at, s.op, s.sh, 0, 0)
 		}
 	} else {
 		// The flights show in the bands around the hole, each clipping
 		// them to itself.
-		for b, r := range around(ui.Rect{W: float32(float64(l.rect.W()) / l.scale), H: float32(float64(l.rect.H()) / l.scale)}, hole) {
-			// TODO(mygo 1.0): .Left(r.X) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Top(r.Y) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Box().Key(-1-b).Style(style.Position(style.Absolute), style.Left(r.X), style.Top(r.Y), style.Overflow(style.Clip)).Size(r.W, r.H).Children(func() {
+		for _, r := range around(ui.Rect{W: float32(float64(l.rect.W()) / l.scale), H: float32(float64(l.rect.H()) / l.scale)}, hole) {
+			ui.Box().Style(posRect(r), style.Overflow(style.Clip)).Children(func() {
 				for i, s := range stills {
-					l.draw(i, l.list[i].still, s.at, s.op, s.sh, r.X, r.Y)
+					l.draw(l.list[i].still, s.at, s.op, s.sh, r.X, r.Y)
 				}
 			})
 		}
 	}
 	// The icons fade in part of the way and hold until the strip draws its own.
 	iconOp := float32(min(max((p-iconRevealPoint)*float64(t.span)/float64(fadeQuick.Duration), 0), 1))
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if iconOp > 0 {
 		for _, b := range l.badges {
 			x := float32((b.at.x - float64(l.rect.Left)) / l.scale)
 			y := float32((b.at.y - float64(l.rect.Top)) / l.scale)
-			// TODO(mygo 1.0): .Left(x) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Top(y) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Opacity(iconOp) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Opacity(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Image(b.icon).Key(b.app).Style(style.Position(style.Absolute), style.Left(x), style.Top(y), style.Opacity(iconOp)).Size(float32(b.at.w/l.scale), float32(b.at.h/l.scale))
+			ui.Image(b.icon).Style(pos(x, y, float32(b.at.w/l.scale), float32(b.at.h/l.scale)), style.Opacity(iconOp))
 		}
 	}
 }
@@ -1118,24 +1121,16 @@ func (l *layer) reportTrip(t *trip) {
 // draw shows a window's still at a pose given in screen pixels, casting
 // sh; the zero shade casts none. ox and oy are where the element it is
 // drawn in sits on the layer.
-func (l *layer) draw(key int, still *ui.Bitmap, at pose, op float32, sh shade, ox, oy float32) {
+func (l *layer) draw(still *ui.Bitmap, at pose, op float32, sh shade, ox, oy float32) {
 	x := float32((at.x-float64(l.rect.Left))/l.scale) - ox
 	y := float32((at.y-float64(l.rect.Top))/l.scale) - oy
 	w, h := float32(at.w/l.scale), float32(at.h/l.scale)
-	radius := stillRadius(h)
-	// TODO(mygo 1.0): .Left(x) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Top(y) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Radius(radius) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	img := sh.cast(ui.Image(still).Fit(ui.FillBox).Key(key).Style(style.Position(style.Absolute), style.Left(x), style.Top(y), style.Radius(radius)).Size(w, h))
 	// Cards turn about their outer edge: a negative tilt is a card of a
 	// strip on the right, turned about its right edge.
 	originX := float32(0)
 	if at.tilt < 0 {
 		originX = 1
 	}
-	// TODO(mygo 1.0): .Opacity is an attribute now: put s.Opacity(…) in the element's Style, given a signal or a function of the state
-	// TODO(mygo 1.0): 3D transforms are attributes in 1.0 (s.Perspective)
-	// TODO(mygo 1.0): 3D transforms are attributes in 1.0 (s.RotateY), with s.Perspective
-	// TODO(mygo 1.0): a transform's origin is an attribute in 1.0 (s.Origin(x, y), fractions of the box, its center when not set)
-	img.TransformOrigin(originX, 0.5).RotateY(at.tilt).Perspective(cardPerspective).Style(ui.LiveOpacity(op))
+	ui.Image(still).Fit(ui.FillBox).Style(pos(x, y, w, h), style.Radius(stillRadius(h)), sh.shadow(),
+		style.Origin(originX, 0.5), style.RotateY(at.tilt), style.Perspective(cardPerspective), style.Opacity(op))
 }

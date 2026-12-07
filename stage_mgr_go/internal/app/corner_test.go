@@ -96,16 +96,16 @@ func TestCornerClickOpensOverview(t *testing.T) {
 	}
 	h := &cornerHint{a: a, d: d, visible: true, near: 1}
 	tt := ui.NewTester(h.view, hotCorner, hotCorner)
+	frame(tt)
+	tt.MoveTo(ui.Point{X: 24, Y: 24})
 	tt.Frame()
-	tt.Move(24, 24)
-	tt.Frame()
-	tt.ClickAt(24, 24)
+	tt.ClickAt(ui.Point{X: 24, Y: 24})
 	tt.Frame()
 	if len(got) != 1 || got[0] != actOverview {
 		t.Fatalf("requests %v", got)
 	}
 	d.ov = &overview{phase: ovOpen}
-	tt.ClickAt(24, 24)
+	tt.ClickAt(ui.Point{X: 24, Y: 24})
 	tt.Frame()
 	if len(got) != 1 {
 		t.Fatalf("a click while the overview shows asked for %v", got)
@@ -193,20 +193,20 @@ func TestJoinedFooter(t *testing.T) {
 	s, _, tt := testStrip(t)
 	s.d.mon.Monitor = winapi.Rect{Right: 2000, Bottom: 948}
 	s.joined = true
-	tt.Frame()
+	frame(tt)
 	if b := jointBand(200, 900, s.a.panel()); s.footerHit != b {
 		t.Fatalf("the joined panel takes the pointer in %v, not %v", s.footerHit, b)
 	}
 	if !s.over(winapi.Point{X: 1, Y: 899}) {
 		t.Fatal("the strip lets the pointer through in its bottom-left corner")
 	}
-	tt.Move(4, 896)
+	tt.MoveTo(ui.Point{X: 4, Y: 896})
 	tt.Frame()
 	if !s.footHover {
 		t.Fatal("the corner button does not hear of the pointer over the panel")
 	}
 	s.d.inOverview = true
-	tt.Frame()
+	frame(tt)
 	if s.footHover || s.footerHit.W != 0 {
 		t.Fatalf("the panel is still lit %v, in %v, while the overview shows", s.footHover, s.footerHit)
 	}

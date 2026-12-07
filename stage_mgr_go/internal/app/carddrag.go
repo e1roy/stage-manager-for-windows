@@ -169,7 +169,7 @@ func (a *App) setCardDrag(c *cardDrag) {
 	a.cardDrag = c
 	for _, x := range []*cardDrag{old, c} {
 		if x != nil && x.to != nil && x.to != x.from && x.to.strip != nil {
-			x.to.strip.win.Invalidate()
+			x.to.strip.redraw()
 		}
 	}
 }
@@ -203,12 +203,13 @@ func (s *strip) drag(g *set, st *cardState, dx, dy float32) {
 }
 
 // letGo sends card g of the strip, at box, where it was aimed at as it was
-// let go.
-func (s *strip) letGo(g *set, st *cardState, box ui.Rect) {
+// let go; a drag canceled, as by the system taking the pointer, goes
+// nowhere, and the card goes back.
+func (s *strip) letGo(g *set, st *cardState, box ui.Rect, canceled bool) {
 	a, d := s.a, s.d
 	if st.dragging {
 		c := a.cardDrag
-		if c == nil || c.from != d || c.key != g.key {
+		if c == nil || c.from != d || c.key != g.key || canceled {
 			c = &cardDrag{from: d, key: g.key}
 		}
 		switch c.aim {
@@ -216,7 +217,11 @@ func (s *strip) letGo(g *set, st *cardState, box ui.Rect) {
 			// Into the strip of another display: the card moves there,
 			// and its apps with it, without coming on a stage. It comes
 			// in where it was let go.
-			x, y, w, h := s.toScreen(ui.Rect{X: box.X + st.dx, Y: box.Y + st.dy, W: box.W * st.lift, H: box.H * st.lift})
+			lift := float32(1)
+			if st.an != nil {
+				lift = st.an.lift.Peek()
+			}
+			x, y, w, h := s.toScreen(ui.Rect{X: box.X + st.dx, Y: box.Y + st.dy, W: box.W * lift, H: box.H * lift})
 			c.done = true
 			a.requestMove(c.to, g, c.at, winapi.Rect{Left: int32(x), Top: int32(y), Right: int32(x + w), Bottom: int32(y + h)})
 			a.flights.endDrag(c.to, moveDrop)
