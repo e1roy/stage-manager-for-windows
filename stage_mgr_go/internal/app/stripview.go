@@ -7,6 +7,7 @@ import (
 
 	"github.com/e1roy/stage_manager_for_windows/internal/i18n"
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -75,9 +76,11 @@ func (d *display) landingOf(s *set) bool {
 	return false
 }
 
+// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
+// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)
 var (
-	white     = ui.RGB(255, 255, 255)
-	pillColor = ui.RGBA(18, 18, 22, 0.72)
+	white     = style.RGB(255, 255, 255)
+	pillColor = style.RGBA(18, 18, 22, 0.72)
 	// Cards slide to their places and come in from the display's edge,
 	// here the left one. They leave at once: a card that goes is either flying to the stage, where its
 	// flight takes over, or an app that closed.
@@ -107,14 +110,14 @@ var (
 	// green rather than in the dark ones that give a button weight: on a card
 	// that is a ghost, a heavy one pulls the eye from the card, and the check is
 	// all it has to say.
-	badgeLight  = ui.RGB(178, 248, 196)
-	badgeMid    = ui.RGB(98, 222, 132)
-	badgeDeep   = ui.RGB(52, 199, 89)
-	badgeEdge   = ui.RGBA(30, 150, 66, 0.35)
-	badgeCast   = ui.RGBA(0, 60, 20, 0.3)
-	badgeGloss  = ui.RGBA(255, 255, 255, 0.55)
-	badgeCheck  = ui.RGB(255, 255, 255)
-	badgeEmboss = ui.RGBA(16, 120, 50, 0.35)
+	badgeLight  = style.RGB(178, 248, 196)
+	badgeMid    = style.RGB(98, 222, 132)
+	badgeDeep   = style.RGB(52, 199, 89)
+	badgeEdge   = style.RGBA(30, 150, 66, 0.35)
+	badgeCast   = style.RGBA(0, 60, 20, 0.3)
+	badgeGloss  = style.RGBA(255, 255, 255, 0.55)
+	badgeCheck  = style.RGB(255, 255, 255)
+	badgeEmboss = style.RGBA(16, 120, 50, 0.35)
 	// badgeTurn is how much of the card's turn the badge takes, as a share,
 	// and badgePerspective how far away, in DIPs, it is seen from: the
 	// closer, the more the side turned from the eye shrinks.
@@ -135,31 +138,47 @@ var checkIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" 
 // edge and a faint dark one inside its bottom, the gloss of a pill of white
 // fading downward across its top half, and the check, white, over a copy of
 // itself in green a little below, which makes it stand off the disc.
-func stageBadge(c *ui.Context, r ui.Rect, pop, turn float32) {
+func stageBadge(r ui.Rect, pop, turn float32) {
 	d := r.W
-	disc := ui.Box(c.Key("badge")).Absolute().Left(r.X).Top(r.Y).Size(d, d).Radius(d/2).Scale(pop, pop).RotateY(turn).Perspective(badgePerspective).
-		LinearGradient(ui.LinearGradient{Angle: 155, Stops: []ui.GradientStop{{Color: badgeLight, At: 0}, {Color: badgeMid, At: 0.45}, {Color: badgeDeep, At: 1}}}).
-		Border(max(d*0.03, 0.5), badgeEdge).
-		Shadow(0, d*0.08, d*0.22, 0, badgeCast).
-		InsetShadow(0, d*0.05, d*0.07, 0, ui.RGBA(255, 255, 255, 0.5)).
-		InsetShadow(0, -d*0.07, d*0.12, 0, ui.RGBA(20, 140, 60, 0.22)).
-		PassThrough()
+	// TODO(mygo 1.0): .Left(r.X) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Top(r.Y) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Radius(d / 2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Border(max(d*0.03, 0.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Shadow(d * 0.08) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Shadow(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .InsetShadow(d * 0.05) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.InsetShadow(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .InsetShadow(-d * 0.07) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.InsetShadow(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): 3D transforms are attributes in 1.0 (s.Perspective)
+	// TODO(mygo 1.0): 3D transforms are attributes in 1.0 (s.RotateY), with s.Perspective
+	// TODO(mygo 1.0): transforms are attributes in 1.0 (s.X, s.Y, s.Scale, s.Rotate…, or s.Pose(s.Transform{…})), animated with ui.Animate(…); ui.Transforms([]s.Transform{…}) composes them in the order given, as the calls did
+	disc := ui.Box().Key("badge").Style(style.Position(style.Absolute), style.Left(r.X), style.Top(r.Y), style.Radius(d/2), ui.GradientFill(ui.LinearGradient{Angle: 155, Stops: []ui.GradientStop{{Color: badgeLight, At: 0}, {Color: badgeMid, At: 0.45}, {Color: badgeDeep, At: 1}}}), style.BorderWidth(max(d*0.03, 0.5)), style.BorderColor(badgeEdge), style.Shadow(style.BoxShadow{X: 0, Y: d * 0.08, Blur: d * 0.22, Spread: 0, Color: badgeCast}, style.BoxShadow{X: 0, Y: d * 0.05, Blur: d * 0.07, Spread: 0, Color: style.RGBA(255, 255, 255, 0.5), Inset: true}, style.BoxShadow{X: 0, Y: -d * 0.07, Blur: d * 0.12, Spread: 0, Color: style.RGBA(20, 140, 60, 0.22), Inset: true})).Size(d, d).Scale(pop, pop).RotateY(turn).Perspective(badgePerspective).
+		PassThrough(true)
 	disc.Children(func() {
-		ui.Box(c.Key("gloss")).Absolute().Left(d*0.13).Top(d*0.05).Size(d*0.74, d*0.44).Radius(d*0.22).
-			Gradient(badgeGloss, ui.RGBA(255, 255, 255, 0), 180).PassThrough()
+		// TODO(mygo 1.0): .Left(d * 0.13) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Top(d * 0.05) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Radius(d * 0.22) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Box().Key("gloss").Style(style.Position(style.Absolute), style.Left(d*0.13), style.Top(d*0.05), style.Radius(d*0.22), ui.GradientFill(ui.LinearGradient{From: badgeGloss, To: style.RGBA(255, 255, 255, 0), Angle: 180})).Size(d*0.74, d*0.44).
+			PassThrough(true)
 		// The check sits a little above the middle, where the eye puts it on a
 		// lit disc, and its copy a little below it.
 		mark := d * 0.6
 		x, y := (d-mark)/2, (d-mark)/2+d*0.02
-		ui.Icon(c.Key("emboss"), checkIcon).Absolute().Left(x).Top(y + d*0.05).FontSize(mark).TextColor(badgeEmboss).PassThrough()
-		ui.Icon(c.Key("check"), checkIcon).Absolute().Left(x).Top(y).FontSize(mark).TextColor(badgeCheck).PassThrough()
+		// TODO(mygo 1.0): .Left(x) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Top(y + d*0.05) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .FontSize(mark) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Icon(checkIcon).Key("emboss").Style(style.Position(style.Absolute), style.Left(x), style.Top(y+d*0.05), style.FontSize(mark), style.TextColor(badgeEmboss)).PassThrough(true)
+		// TODO(mygo 1.0): .Left(x) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Top(y) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .FontSize(mark) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Icon(checkIcon).Key("check").Style(style.Position(style.Absolute), style.Left(x), style.Top(y), style.FontSize(mark), style.TextColor(badgeCheck)).PassThrough(true)
 	})
 }
 
 // view draws a strip: the cards of the apps off the stage, over nothing.
-func (s *strip) view(c *ui.Context) {
+func (s *strip) view() {
+	c := ui.Current()
 	a, d := s.a, s.d
-	c.Root().Background(ui.Transparent)
+	c.Root().Style(style.Background(style.Transparent))
+	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
 	w, h := c.Size()
 	d.viewW, d.viewH = w, h
 	if debugOn {
@@ -184,12 +203,13 @@ func (s *strip) view(c *ui.Context) {
 		shown = s.cardLayout(n, w, h, d.scroll, line.extent)
 	}
 
-	root := ui.Box(c).Absolute().Left(0).Top(0).Size(w, h)
+	root := ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Top(0)).Size(w, h)
 	out := float32(0)
 	if !s.shown {
 		// A floating strip slides out over its display's edge.
 		out = -(w + 32) * turnSign(right)
 	}
+	// TODO(mygo 1.0): animations keyed on an element are gone: make an animated value once (ui.AnimateTo, ui.Spring) or animate the element's style with ui.Animate(…)
 	x := root.AnimateTo("reveal", out, ui.Snappy)
 	// Past where it goes, a strip sliding out is out of sight: it stops
 	// there rather than bounce back out of sight for a second more, and
@@ -197,11 +217,15 @@ func (s *strip) view(c *ui.Context) {
 	// frame that stops it has already asked for the next.
 	stopped := false
 	if !s.shown && x != out && x*out >= out*out {
+		// TODO(mygo 1.0): animations keyed on an element are gone: Jump, Velocity and Settled are methods of the *ui.Animated made once (see docs/ui/migration.md#animation)
 		x, stopped = root.Jump("reveal", out), true
 	}
+	// TODO(mygo 1.0): transforms are attributes in 1.0 (s.X, s.Y, s.Scale, s.Rotate…, or s.Pose(s.Transform{…})), animated with ui.Animate(…); ui.Transforms([]s.Transform{…}) composes them in the order given, as the calls did
 	root.Translate(x, 0)
 	s.away = !s.shown && !stopped && root.Settled("reveal")
+	// TODO(mygo 1.0): HandleInput is gone: use OnPointer, OnPointerMove, OnKey, OnScroll and OnTouch
 	root.HandleInput(func(ev ui.InputEvent) bool {
+		// TODO(mygo 1.0): this ui.InputKind is gone: use OnPointer (ui.PointerEvent), OnPointerMove, OnKey (ui.KeyEvent), OnScroll, OnPinch and OnTouch
 		if ev.Kind != ui.InputScroll {
 			return false
 		}
@@ -213,21 +237,21 @@ func (s *strip) view(c *ui.Context) {
 	s.previous = s.previousStage()
 	root.Children(func() {
 		if n == 0 && a.ready {
-			emptyHint(c, a.tr(), w, h)
+			emptyHint(a.tr(), w, h)
 		}
 		for _, i := range order {
-			if b := s.card(c, d.sets[i], shown.cards[slots[i]]); b.W > 0 {
+			if b := s.card(d.sets[i], shown.cards[slots[i]]); b.W > 0 {
 				hits = append(hits, b)
 			}
 		}
 		if a.ready && !d.inOverview {
-			footer = s.footer(c, w, h)
+			footer = s.footer(w, h)
 		} else {
 			s.footState(false, false)
 		}
 		// Over the cards, should they scroll up to it. DWM draws the
 		// pictures over the window, so they slide with it by hand.
-		list = s.lineupView(c, line, staged, x)
+		list = s.lineupView(line, staged, x)
 	})
 	s.hits, s.footerHit, s.lineupHit = hits, footer, list
 }
@@ -238,7 +262,8 @@ func (s *strip) view(c *ui.Context) {
 // until it is wanted. It returns where it takes the pointer, for hit
 // testing. Joined to the corner button below it, it draws the top of the
 // one button the two make.
-func (s *strip) footer(c *ui.Context, w, h float32) ui.Rect {
+func (s *strip) footer(w, h float32) ui.Rect {
+	c := ui.Current()
 	a, d := s.a, s.d
 	p := a.panel()
 	joined := s.joined
@@ -247,7 +272,11 @@ func (s *strip) footer(c *ui.Context, w, h float32) ui.Rect {
 	if joined {
 		band, r = jointBand(w, h, p), jointButton(w, h, p)
 	}
-	el := ui.Box(c.Key("overview")).Absolute().Left(band.X).Top(band.Y).Size(band.W, band.H).Cursor(ui.CursorPointer)
+	// TODO(mygo 1.0): .Left(band.X) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Top(band.Y) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	el := ui.Box().Key("overview").Style(style.Position(style.Absolute), style.Left(band.X), style.Top(band.Y), style.Cursor(style.CursorPointer)).Size(band.W, band.H)
+	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
+	// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
 	hovered, pressed := el.Hovered(), el.Pressed()
 	s.footState(hovered, pressed)
 	now := time.Now()
@@ -260,22 +289,25 @@ func (s *strip) footer(c *ui.Context, w, h float32) ui.Rect {
 	}
 	// A click lights the panel up and lets it go with a little pop, so it
 	// is seen to take the click in the moment before the overview opens.
-	if el.Clicked() {
+	// TODO(mygo 1.0): this handler changes d.flashAt, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+	el.OnClick(func() {
 		debugf("overview panel clicked on %s", d.mon.Device)
 		a.requestOverview(d)
 		d.flashAt = now
 		if hint := s.joint(); hint != nil {
 			hint.redraw()
 		}
-	}
+	})
 	flash := d.flash(now)
 	if flash > 0 {
+		// TODO(mygo 1.0): c.AnimationFrame is gone: an animated value (ui.NewAnimated, ui.Spring) or ui.OnFrame asks for frames while it moves; in a Draw, p.RepaintNext()
 		c.AnimationFrame()
 	}
 	near := s.near
 	if hovered || pressed || peek {
 		near = 1
 	}
+	// TODO(mygo 1.0): animations keyed on an element are gone: make an animated value once (ui.AnimateTo, ui.Spring) or animate the element's style with ui.Animate(…)
 	op := max(el.AnimateTo("shown", near, fadeQuick), flash)
 	// The glass is taken as the panel comes in, while nothing of it
 	// shows yet to be taken with what is behind it.
@@ -294,8 +326,9 @@ func (s *strip) footer(c *ui.Context, w, h float32) ui.Rect {
 	// button's does; otherwise the panel keeps the faint edge it rests
 	// with.
 	edge := panelEdge(hot, lit, accent, outlined)
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if joined {
-		s.jointFooter(c, el, band, r, op, hot, lit, accent, edge)
+		s.jointFooter(el, band, r, op, hot, lit, accent, edge)
 	} else {
 		// It grows into place as it comes in.
 		scale := (0.9 + 0.1*op) * press * (1 + 0.04*flash)
@@ -305,15 +338,25 @@ func (s *strip) footer(c *ui.Context, w, h float32) ui.Rect {
 		radius := min(8, r.H/4)
 		el.Children(func() {
 			if b := s.glass.bmp; b != nil {
-				ui.Image(c, b).Absolute().Left(r.X-band.X).Top(r.Y-band.Y).Size(r.W, r.H).Fit(ui.FillBox).
-					Radius(radius).Scale(scale, scale).Opacity(op)
+				// TODO(mygo 1.0): .Left(r.X - band.X) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Top(r.Y - band.Y) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Radius(radius) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Opacity(op) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Opacity(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): transforms are attributes in 1.0 (s.X, s.Y, s.Scale, s.Rotate…, or s.Pose(s.Transform{…})), animated with ui.Animate(…); ui.Transforms([]s.Transform{…}) composes them in the order given, as the calls did
+				ui.Image(b).Fit(ui.FillBox).Style(style.Position(style.Absolute), style.Left(r.X-band.X), style.Top(r.Y-band.Y), style.Radius(radius), style.Opacity(op)).Size(r.W, r.H).
+					Scale(scale, scale)
 			}
-			pane := ui.Row(c).Absolute().Left(r.X-band.X).Top(r.Y-band.Y).Size(r.W, r.H).Center().
-				Radius(radius).Background(bg).Border(1, edge).
-				Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, 0.28)).Scale(scale, scale).Opacity(op)
+			// TODO(mygo 1.0): .Left(r.X - band.X) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Top(r.Y - band.Y) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Radius(radius) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Background(bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Border(edge) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Opacity(op) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Opacity(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			pane := ui.Row().Style(style.Position(style.Absolute), style.Left(r.X-band.X), style.Top(r.Y-band.Y), style.Align(style.Center), style.Justify(style.Center), style.Radius(radius), style.Background(bg), style.BorderWidth(1), style.BorderColor(edge), style.Shadow(style.BoxShadow{X: 0, Y: 4, Blur: 14, Spread: 0, Color: style.RGBA(0, 0, 0, 0.28)}), style.Opacity(op)).Size(r.W, r.H).
+				Scale(scale, scale)
 			pane.Children(func() {
 				if g := min(16, r.H*0.42, r.W*0.6); g >= 8 {
-					overviewGlyph(c, g, white)
+					overviewGlyph(g, white)
 				}
 			})
 		})
@@ -329,23 +372,32 @@ func (s *strip) footer(c *ui.Context, w, h float32) ui.Rect {
 // taskbar, outlined and rounded all round with it, as one button, but not
 // between the two, and the overview's mark centered on the two. Neither
 // grows nor shrinks, which would part them.
-func (s *strip) jointFooter(c *ui.Context, el ui.Element, band, r ui.Rect, op, hot, lit float32, accent, edge ui.Color) {
+func (s *strip) jointFooter(el ui.Element, band, r ui.Rect, op, hot, lit float32, accent, edge style.Color) {
 	bg := panelFill(float32(s.a.settings.PanelOpacity), hot).Mix(accent, lit)
 	below := s.cornerHeight()
 	g, gh, y := jointGlyphBox(r.H, below, r.W)
 	x0, y0 := r.X-band.X, r.Y-band.Y
 	el.Children(func() {
 		// The glass is the whole button's: the panel shows its top.
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if b := s.glass.bmp; b != nil {
-			ui.Box(c).Absolute().Left(x0).Top(y0).Size(r.W, r.H).Radius(jointRadius, jointRadius, 0, 0).Clip().Opacity(op).Children(func() {
-				ui.Image(c, b).Absolute().Left(0).Top(0).Size(r.W, r.H+below).Fit(ui.FillBox)
+			// TODO(mygo 1.0): .Left(x0) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Top(y0) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Box().Style(style.Position(style.Absolute), style.Left(x0), style.Top(y0), style.Overflow(style.Clip), style.Opacity(op), style.Radius(jointRadius, jointRadius, 0, 0)).Size(r.W, r.H).Children(func() {
+				ui.Image(b).Fit(ui.FillBox).Style(style.Position(style.Absolute), style.Left(0), style.Top(0)).Size(r.W, r.H+below)
 			})
 		}
-		ui.Box(c).Absolute().Left(x0).Top(y0).Size(r.W, r.H).
-			Radius(jointRadius, jointRadius, 0, 0).Background(bg).BorderWidth(1, 1, 0, 1).BorderColor(edge).Opacity(op)
+		// TODO(mygo 1.0): .Left(x0) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Top(y0) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Background(bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Box().Style(style.Position(style.Absolute), style.Left(x0), style.Top(y0), style.Background(bg), style.BorderColor(edge), style.Opacity(op), style.BorderWidth(1, 1, 0, 1), style.Radius(jointRadius, jointRadius, 0, 0)).Size(r.W, r.H)
+
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if y+gh <= r.H && g >= 8 {
-			ui.Box(c).Absolute().Left(r.X - band.X + (r.W-g)/2).Top(r.Y - band.Y + y).Opacity(op).Children(func() {
-				overviewGlyph(c, g, white)
+			// TODO(mygo 1.0): .Left(r.X - band.X + (r.W-g)/2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Top(r.Y - band.Y + y) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Box().Style(style.Position(style.Absolute), style.Left(r.X-band.X+(r.W-g)/2), style.Top(r.Y-band.Y+y), style.Opacity(op)).Children(func() {
+				overviewGlyph(g, white)
 			})
 		}
 	})
@@ -401,27 +453,30 @@ func (a *App) showPanel() {
 }
 
 // overviewGlyph draws the mark of the overview: four windows side by side.
-func overviewGlyph(c *ui.Context, size float32, color ui.Color) {
+func overviewGlyph(size float32, color style.Color) {
 	h, g := size*glyphAspect, size*0.14
 	cw, ch := (size-g)/2, (h-g)/2
-	ui.Box(c).Size(size, h).Children(func() {
+	ui.Box().Size(size, h).Children(func() {
 		for i := 0; i < 4; i++ {
 			x, y := float32(i%2)*(cw+g), float32(i/2)*(ch+g)
-			ui.Box(c.Key(i)).Absolute().Left(x).Top(y).Size(cw, ch).Radius(1.6).Background(color)
+			// TODO(mygo 1.0): .Left(x) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Top(y) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Box().Key(i).Style(style.Position(style.Absolute), style.Left(x), style.Top(y), style.Radius(1.6), style.Background(color)).Size(cw, ch)
 		}
 	})
 }
 
-func emptyHint(c *ui.Context, tr *i18n.Strings, w, h float32) {
-	ui.Column(c).Absolute().Left(0).Top(h/2-30).Size(w, 60).Center().Gap(4).Children(func() {
-		ui.Text(c, tr.EmptyStrip).FontSize(13).TextColor(ui.RGBA(255, 255, 255, 0.78)).Bold()
-		ui.Text(c, tr.EmptyStripHint).FontSize(11).TextColor(ui.RGBA(255, 255, 255, 0.55))
+func emptyHint(tr *i18n.Strings, w, h float32) {
+	ui.Column().Style(style.Position(style.Absolute), style.Left(0), style.Top(h/2-30), style.Align(style.Center), style.Justify(style.Center), style.Gap(4)).Size(w, 60).Children(func() {
+		ui.Text(tr.EmptyStrip).Style(style.FontSize(13), style.TextColor(style.RGBA(255, 255, 255, 0.78)), style.FontWeight(style.Bold))
+		ui.Text(tr.EmptyStripHint).Style(style.FontSize(11), style.TextColor(style.RGBA(255, 255, 255, 0.55)))
 	})
 }
 
 // card draws the card of a set of apps and handles its input. It returns
 // where the card showed, in DIPs of the window, for hit testing.
-func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
+func (s *strip) card(g *set, box ui.Rect) ui.Rect {
+	c := ui.Current()
 	a, d := s.a, s.d
 	st := d.card(g.key)
 	// A card that windows are flying into shows nothing until they land.
@@ -436,6 +491,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		// Enter motions move and scale about the card's middle.
 		r := s.rectToLocal(st.arrive)
 		st.arrive = winapi.Rect{}
+		// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)
 		motion.Enter = &ui.Motion{
 			X: r.X + r.W/2 - (box.X + box.W/2), Y: r.Y + r.H/2 - (box.Y + box.H/2),
 			Opacity: 1, Scale: r.W / box.W,
@@ -457,28 +513,35 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		if back = a.backTo(d, c.Now()); back != nil {
 			// A frame when the time is up, for the cursor to follow with the
 			// pointer resting where it clicked.
+			// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
 			c.After(d.pickedAt.Add(a.backWithin()).Sub(c.Now()))
 		}
 	}
-	cursor := ui.CursorPointer
+	cursor := style.CursorPointer
 	if g.staged && back == nil {
-		cursor = ui.CursorDefault
+		cursor = style.CursorDefault
 	}
-	el := ui.Box(c.Key(g.key)).Absolute().Left(box.X).Top(box.Y).Size(box.W, box.H).
-		Cursor(cursor).Transition(motion)
+	// TODO(mygo 1.0): .Left(box.X) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Top(box.Y) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+	el := ui.Box().Key(g.key).Style(style.Position(style.Absolute), style.Left(box.X), style.Top(box.Y), style.Cursor(cursor)).Size(box.W, box.H).
+		Transition(motion)
 
 	// A card dragged goes where it is let go (carddrag.go): back, up or
 	// down the strip, onto the stage or into another display's strip.
 	// Dragged tells whether the card is held, wherever the pointer is;
 	// Pressed only while it is over the card.
+	// TODO(mygo 1.0): Dragged is gone: .OnPointer gets the moves of a press on the element (Kind ui.PointerMove, X and Y in its box) wherever the pointer goes; .Draggable(offset, ui.DraggableOptions{…}) moves it with a *ui.Signal[ui.Point]
 	dx, dy, held := el.Dragged()
 	if held {
 		s.drag(g, st, dx, dy)
 	} else if st.dragging || st.dx != 0 || st.dy != 0 {
 		s.letGo(g, st, box)
 	}
+	// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
 	if el.Clicked() && !st.moved {
 		debugf("card %q clicked", g.title())
+		// TODO(mygo 1.0): ClickModifiers is gone: in the element's .OnClick, ui.Current().Modifiers() returns the keys its click was made with
 		switch {
 		case back != nil:
 			debugf("card %q clicked again: back to %q", g.title(), back.title())
@@ -487,6 +550,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 			// Nothing to switch to, and a click that does nothing looks like
 			// one that was missed: the card shakes its head, as the login
 			// box of macOS does for a wrong password.
+			// TODO(mygo 1.0): animations keyed on an element are gone: Jump, Velocity and Settled are methods of the *ui.Animated made once (see docs/ui/migration.md#animation)
 			el.Jump("shake", shakeSize)
 			st.shook = c.Now()
 		case el.ClickModifiers()&ui.Shift != 0 && !d.model.Empty():
@@ -505,6 +569,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	// notice of the pointer passing over them as they make room: they
 	// would lift, and capture their windows at full size for a switch that
 	// will not come, holding the main thread up mid-drag.
+	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 	hovered := (st.dragging || el.Hovered() && a.cardDrag == nil) && !landing
 	// The pointer coming onto the stage's card shakes it too, as a click
 	// does: it has nothing to bring, and it says so before the click that
@@ -530,6 +595,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	if live {
 		tilt = hoverTilt
 	}
+	// TODO(mygo 1.0): animations keyed on an element are gone: make an animated value once (ui.AnimateTo, ui.Spring) or animate the element's style with ui.Animate(…)
 	tilt = el.AnimateTo("tilt", tilt, ui.Snappy)
 	lift := float32(1)
 	switch {
@@ -600,7 +666,9 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		st.returning = false
 	}
 	// The shake runs along the strip's width, to and fro about where the card is.
-	el.Translate(ox+el.AnimateTo("shake", 0, shakeSpring), oy).Opacity(op)
+	// TODO(mygo 1.0): .Opacity is an attribute now: put s.Opacity(…) in the element's Style, given a signal or a function of the state
+	// TODO(mygo 1.0): transforms are attributes in 1.0 (s.X, s.Y, s.Scale, s.Rotate…, or s.Pose(s.Transform{…})), animated with ui.Animate(…); ui.Transforms([]s.Transform{…}) composes them in the order given, as the calls did
+	el.Translate(ox+el.AnimateTo("shake", 0, shakeSpring), oy).Style(ui.LiveOpacity(op))
 
 	el.ContextMenu(func(m *ui.Menu) {
 		tr := a.tr()
@@ -671,17 +739,21 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		// each shape it draws, so the stacked windows of a ghost would show
 		// through each other. A cached layer is drawn as one image, at the
 		// opacity of what holds it.
-		shell := ui.Box(c).Absolute().Left(0).Top(0).Size(box.W, box.H).Opacity(shown * fade)
+		// TODO(mygo 1.0): .Opacity(shown * fade) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Opacity(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		shell := ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Opacity(shown*fade)).Size(box.W, box.H)
 		shell.Children(func() {
-			windows := ui.Box(c).Absolute().Left(0).Top(0).Size(box.W, box.H).
+			// TODO(mygo 1.0): 3D transforms are attributes in 1.0 (s.Perspective)
+			// TODO(mygo 1.0): 3D transforms are attributes in 1.0 (s.RotateY), with s.Perspective
+			// TODO(mygo 1.0): a transform's origin is an attribute in 1.0 (s.Origin(x, y), fractions of the box, its center when not set)
+			windows := ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Top(0)).Size(box.W, box.H).
 				TransformOrigin(originX, 0.5).Scale(lift, lift).RotateY(tilt * sign).Perspective(cardPerspective)
 			if ghost > 0 {
 				windows.Cache()
 			}
 			windows.Children(func() {
-				s.previousMark(c, g, stack)
+				s.previousMark(g, stack)
 				for i := len(stack) - 1; i >= 0; i-- {
-					s.windowStill(c, g, i, stack[i], gray)
+					s.windowStill(g, i, stack[i], gray)
 				}
 				// While the pointer is on the card, a button on the top right
 				// corner of its front window, half out of it, closes the card's
@@ -695,9 +767,14 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 					if len(g.windows) > 1 {
 						label = a.tr().CloseWindows
 					}
-					b := closeButton(c, cardCloseSize, cardCloseRest, label, func() { a.request(actClose, d, g) })
+					b := closeButton(cardCloseSize, cardCloseRest, label, func() { a.request(actClose, d, g) })
+					// TODO(mygo 1.0): .Opacity is an attribute now: put s.Opacity(…) in the element's Style, given a signal or a function of the state
+					// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(…) in the element's Style, given a signal or a function of the state
+					// TODO(mygo 1.0): .Top is an attribute now: put s.Top(…) in the element's Style, given a signal or a function of the state
+					// TODO(mygo 1.0): .Left is an attribute now: put s.Left(…) in the element's Style, given a signal or a function of the state
+					// TODO(mygo 1.0): .Absolute is an attribute now: put s.Absolute(…) in the element's Style, given a signal or a function of the state
 					b.Absolute().Left(f.X+f.W-cardCloseSize/2).Top(f.Y-cardCloseSize/2).
-						Shadow(0, 1, 4, 0, ui.RGBA(0, 0, 0, 0.3)).Opacity(closing)
+						Shadow(0, 1, 4, 0, style.RGBA(0, 0, 0, 0.3)).Style(ui.LiveOpacity(closing))
 				}
 			})
 		})
@@ -717,35 +794,44 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		// is not what the geometry says, and looks right. It pops in as the
 		// ghost comes. Built for every card, so that the ones after it keep
 		// their place in the tree as the stage comes and goes.
-		badge := ui.Box(c).Absolute().Left(0).Top(0).Size(box.W, box.H).
-			TransformOrigin(originX, 0.5).Scale(lift, lift).Opacity(shown * ghost).PassThrough()
+		// TODO(mygo 1.0): .Opacity(shown * ghost) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Opacity(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		badge := ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Opacity(shown*ghost)).Size(box.W, box.H).
+			TransformOrigin(originX, 0.5).Scale(lift, lift).PassThrough(true)
 		badge.Children(func() {
 			b := badgeRect(stack, local, float32(a.settings.IconScale), right, ui.Rect{X: -box.X, W: d.viewW})
 			x, y := turnedPoint(b.X+b.W/2, b.Y+b.H/2, box.W, box.H, tilt, cardPerspective, right)
-			stageBadge(c, ui.Rect{X: x - b.W/2, Y: y - b.H/2, W: b.W, H: b.H}, 0.5+0.5*ghost, badgeTurn*tilt*sign)
+			stageBadge(ui.Rect{X: x - b.W/2, Y: y - b.H/2, W: b.W, H: b.H}, 0.5+0.5*ghost, badgeTurn*tilt*sign)
 		})
-		overlay := ui.Box(c).Absolute().Left(0).Top(0).Size(box.W, box.H).TransformOrigin(originX, 0.5).Scale(lift, lift).Opacity(iconOp).PassThrough()
+		overlay := ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Opacity(iconOp)).Size(box.W, box.H).TransformOrigin(originX, 0.5).Scale(lift, lift).PassThrough(true)
 		overlay.Children(func() {
+			// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			for i := len(row) - 1; i >= 0; i-- {
 				if icon := a.media.cachedIcon(g.apps[i].front()); icon != nil {
 					r := row[i]
-					ui.Image(c.Key(g.apps[i].app), icon).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H)
+					// TODO(mygo 1.0): .Left(r.X) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Top(r.Y) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Image(icon).Key(g.apps[i].app).Style(style.Position(style.Absolute), style.Left(r.X), style.Top(r.Y)).Size(r.W, r.H)
 				}
 			}
 			// The name follows the icons toward the stage.
-			label := ui.Text(c, g.title()).FontSize(12).Bold().TextColor(white).MaxLines(1).
-				Absolute().Top(ir.Y+ir.H-24).Background(pillColor).Padding(3, 9).Radius(11)
+			// TODO(mygo 1.0): .Top(ir.Y + ir.H - 24) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			label := ui.Text(g.title()).Style(style.FontSize(12), style.FontWeight(style.Bold), style.TextColor(white), style.MaxLines(1), style.Position(style.Absolute), style.Top(ir.Y+ir.H-24), style.Background(pillColor), style.Padding(3, 9), style.Radius(11))
 			if right {
+				// TODO(mygo 1.0): .MaxWidth is an attribute now: put s.MaxWidth(…) in the element's Style, given a signal or a function of the state
+				// TODO(mygo 1.0): .Right is an attribute now: put s.Right(…) in the element's Style, given a signal or a function of the state
 				label.Right(box.W - ir.X + 4).MaxWidth(max(ir.X, 60))
 			} else {
 				end := ir.X + ir.W
+				// TODO(mygo 1.0): .MaxWidth is an attribute now: put s.MaxWidth(…) in the element's Style, given a signal or a function of the state
+				// TODO(mygo 1.0): .Left is an attribute now: put s.Left(…) in the element's Style, given a signal or a function of the state
 				label.Left(end + 4).MaxWidth(max(box.W-end, 60))
 			}
 			op := float32(0)
 			if hovered && !st.dragging {
 				op = 1
 			}
-			label.Opacity(label.AnimateTo("label", op, fadeQuick))
+			// TODO(mygo 1.0): .Opacity is an attribute now: put s.Opacity(…) in the element's Style, given a signal or a function of the state
+			label.Style(ui.LiveOpacity(label.AnimateTo("label", op, fadeQuick)))
 		})
 	})
 	if !s.shown {
@@ -758,7 +844,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 // it shows over a window of any color without hiding much of it.
 const cardCloseSize = 20
 
-var cardCloseRest = ui.RGBA(60, 60, 66, 0.6)
+var cardCloseRest = style.RGBA(60, 60, 66, 0.6)
 
 // previousStage returns the first app of the set the stage last left, as
 // its card is marked (settings.MarkPrevious), or "" for none. Any way off
@@ -779,32 +865,38 @@ func (s *strip) previousStage() string {
 // is the stage last left, fading in and out as the mark moves to another
 // card. It is drawn with the windows, so it turns and lifts as they do,
 // and shows no sooner than they land.
-func (s *strip) previousMark(c *ui.Context, g *set, stack []ui.Rect) {
+func (s *strip) previousMark(g *set, stack []ui.Rect) {
 	marked := s.previous != "" && slices.ContainsFunc(g.apps, func(app *group) bool { return app.app == s.previous })
 	r, radius := markRect(stack)
 	color := s.outline(markColor)
-	el := ui.Box(c.Key("previous")).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H).
-		Radius(radius).Border(markWidth, color).BorderStyle(ui.BorderDashed)
-	el.Opacity(el.AnimateTo("shown", b2f(marked), markFade))
+	// TODO(mygo 1.0): .Left(r.X) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Top(r.Y) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Radius(radius) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Border(color) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	el := ui.Box().Key("previous").Style(style.Position(style.Absolute), style.Left(r.X), style.Top(r.Y), style.Radius(radius), style.BorderWidth(markWidth), style.BorderColor(color), style.BorderStyle(style.Dashed)).Size(r.W, r.H)
+
+	// TODO(mygo 1.0): .Opacity is an attribute now: put s.Opacity(…) in the element's Style, given a signal or a function of the state
+	// TODO(mygo 1.0): animations keyed on an element are gone: make an animated value once (ui.AnimateTo, ui.Spring) or animate the element's style with ui.Animate(…)
+	el.Style(ui.LiveOpacity(el.AnimateTo("shown", b2f(marked), markFade)))
 }
 
 // outline is the color of a thin line drawn on the strip: the accent the
 // panel and the corner take, or fallback when the user turned the accent off.
-func (s *strip) outline(fallback ui.Color) ui.Color {
+func (s *strip) outline(fallback style.Color) style.Color {
 	accent, on := s.a.accent()
 	if !on {
 		return fallback
 	}
 	// A saturated accent such as purple or blue is dark to the eye on the
 	// strip's black, so a thin line of it nearly vanishes: lighten it.
-	return accent.Mix(ui.RGB(255, 255, 255), markLighten)
+	return accent.Mix(style.RGB(255, 255, 255), markLighten)
 }
 
 var (
 	// markColor is the dashed outline of the stage last left when the user
 	// has turned the accent off: white, as the cards' labels are. Otherwise
 	// the outline takes the accent, like the panel and the corner do.
-	markColor = ui.RGBA(255, 255, 255, 0.85)
+	markColor = style.RGBA(255, 255, 255, 0.85)
 	// markWidth is the outline's width; MyGo sizes a dash at about three
 	// times it, so a thicker line also has longer dashes.
 	markWidth = float32(2)
@@ -859,7 +951,7 @@ func (s *strip) dragPoses(g *set, box ui.Rect, ox, oy, lift, tilt float32) map[w
 // frosted gives el the look of a window that has no still yet, as its
 // card and the overview both show it: a frosted pane its app's icon sits on.
 func frosted(el ui.Element) ui.Element {
-	return el.Background(ui.RGBA(250, 250, 252, 0.2)).Border(1, ui.RGBA(255, 255, 255, 0.3))
+	return el.Background(style.RGBA(250, 250, 252, 0.2)).Border(1, style.RGBA(255, 255, 255, 0.3))
 }
 
 // grayOver keys the gray copy of a window's still, drawn over it.
@@ -869,29 +961,42 @@ type grayOver struct{ h winapi.HWND }
 // none, a frosted pane with its app's icon. Gray, from 0 to 1, is how far
 // the still goes gray: the built-in grayscale is all or nothing, so a gray
 // copy of it is drawn over it, that much opaque.
-func (s *strip) windowStill(c *ui.Context, g *set, i int, r ui.Rect, gray float32) {
+func (s *strip) windowStill(g *set, i int, r ui.Rect, gray float32) {
 	w := g.windows[i]
 	// The shadow and corners are those of the flight landing in it
 	// (cardShade, stillRadius), so that nothing jumps as it hands over.
 	radius, sh := stillRadius(r.H), cardShade(r.H)
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if st := s.a.media.still(w.HWND); st != nil {
-		sh.cast(ui.Image(c.Key(w.HWND), st.card).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H).
-			Fit(ui.FillBox).Radius(radius))
+		// TODO(mygo 1.0): .Left(r.X) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Top(r.Y) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Radius(radius) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		sh.cast(ui.Image(st.card).
+			Fit(ui.FillBox).Key(w.HWND).Style(style.Position(style.Absolute), style.Left(r.X), style.Top(r.Y), style.Radius(radius)).Size(r.W, r.H))
 		if gray > 0.005 {
-			ui.Image(c.Key(grayOver{w.HWND}), st.card).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H).
-				Fit(ui.FillBox).Radius(radius).Grayscale().Opacity(gray)
+			// TODO(mygo 1.0): .Left(r.X) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Top(r.Y) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Radius(radius) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Image(st.card).
+				Fit(ui.FillBox).Grayscale(true).Key(grayOver{w.HWND}).Style(style.Position(style.Absolute), style.Left(r.X), style.Top(r.Y), style.Radius(radius), style.Opacity(gray)).Size(r.W, r.H)
+
 		}
 		return
 	}
-	pane := sh.cast(frosted(ui.Column(c.Key(w.HWND)).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H).Radius(radius))).
-		Center().Gap(4).Padding(6)
+	// TODO(mygo 1.0): .Left(r.X) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Top(r.Y) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Radius(radius) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	pane := sh.cast(frosted(ui.Column().Key(w.HWND).Style(style.Position(style.Absolute), style.Left(r.X), style.Top(r.Y), style.Radius(radius)).Size(r.W, r.H))).
+		Style(style.Align(style.Center), style.Justify(style.Center), style.Gap(4), style.Padding(6))
 	pane.Children(func() {
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if icon := s.a.media.cachedIcon(w); icon != nil && i < len(g.apps) {
 			sz := min(r.H*0.38, 48)
-			ui.Image(c, icon).Size(sz, sz).Opacity(0.85)
+			ui.Image(icon).Size(sz, sz).Style(style.Opacity(0.85))
 		}
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if i < len(g.apps) && r.H > 60 {
-			ui.Text(c, w.Title).FontSize(10).TextColor(ui.RGBA(255, 255, 255, 0.8)).MaxLines(1).TextAlign(ui.Center)
+			ui.Text(w.Title).Style(style.FontSize(10), style.TextColor(style.RGBA(255, 255, 255, 0.8)), style.MaxLines(1), style.TextAlign(style.Center))
 		}
 	})
 }

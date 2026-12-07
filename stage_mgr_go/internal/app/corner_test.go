@@ -5,6 +5,7 @@ import (
 
 	"github.com/e1roy/stage_manager_for_windows/internal/settings"
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -72,7 +73,7 @@ func TestAccent(t *testing.T) {
 		t.Fatalf("the default accent is %v, outlined %v", c, on)
 	}
 	a.settings.Accent = "#30D158"
-	if c, on := a.accent(); !on || c != ui.RGB(48, 209, 88) {
+	if c, on := a.accent(); !on || c != style.RGB(48, 209, 88) {
 		t.Fatalf("the green accent is %v, outlined %v", c, on)
 	}
 	a.settings.Accent = settings.AccentNone

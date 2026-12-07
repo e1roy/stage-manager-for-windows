@@ -6,6 +6,7 @@ import (
 
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -113,6 +114,7 @@ func (s *strip) setJoined(v bool) {
 	}
 	s.joined = v
 	debugf("strip %s joined to its corner=%v", s.d.mon.Device, v)
+	// TODO(mygo 1.0): w.Invalidate() only repaints in 1.0, and runs no view again: keep what the view shows in signals, and set them (from a goroutine, in c.Post or w.Update)
 	s.win.Invalidate()
 }
 
@@ -157,6 +159,7 @@ func (s *strip) footState(hover, press bool) {
 // headless tests draw it without one.
 func (s *strip) redraw() {
 	if s.win != nil {
+		// TODO(mygo 1.0): w.Invalidate() only repaints in 1.0, and runs no view again: keep what the view shows in signals, and set them (from a goroutine, in c.Post or w.Update)
 		s.win.Invalidate()
 	}
 }
@@ -165,6 +168,7 @@ func (s *strip) redraw() {
 // changes.
 func (h *cornerHint) redraw() {
 	if h.win != nil {
+		// TODO(mygo 1.0): w.Invalidate() only repaints in 1.0, and runs no view again: keep what the view shows in signals, and set them (from a goroutine, in c.Post or w.Update)
 		h.win.Invalidate()
 	}
 }
@@ -205,9 +209,10 @@ func (d *display) flash(now time.Time) float32 {
 // panelEdge is the border of the overview's panel, and of the corner
 // button joined to it: faint at rest, lighter under the pointer, and
 // blue, or the accent, pressed.
-func panelEdge(hot, lit float32, accent ui.Color, outlined bool) ui.Color {
-	edge := ui.RGBA(255, 255, 255, 0.16).Mix(ui.RGBA(255, 255, 255, 0.34), hot).Mix(ui.RGBA(150, 205, 255, 0.95), lit)
+func panelEdge(hot, lit float32, accent style.Color, outlined bool) style.Color {
+	edge := style.RGBA(255, 255, 255, 0.16).Mix(style.RGBA(255, 255, 255, 0.34), hot).Mix(style.RGBA(150, 205, 255, 0.95), lit)
 	if outlined {
+		// TODO(mygo 1.0): .Mix is not in 1.0: see docs/ui/migration.md
 		edge = edge.Mix(accent.Alpha(max(hot, lit)), max(hot, lit))
 	}
 	return edge
@@ -348,6 +353,7 @@ func (h *cornerHint) follow(d *display, near float32, now time.Time) {
 	}
 	h.near = near
 	if h.visible {
+		// TODO(mygo 1.0): w.Invalidate() only repaints in 1.0, and runs no view again: keep what the view shows in signals, and set them (from a goroutine, in c.Post or w.Update)
 		h.win.Invalidate()
 	}
 }
@@ -369,6 +375,7 @@ func (h *cornerHint) show(d *display) {
 		h.visible = true
 	}
 	place()
+	// TODO(mygo 1.0): w.Invalidate() only repaints in 1.0, and runs no view again: keep what the view shows in signals, and set them (from a goroutine, in c.Post or w.Update)
 	h.win.Invalidate()
 }
 
@@ -404,10 +411,14 @@ func (h *cornerHint) click() {
 // pointer is seen to be over it; pressed, the blue fills the tile, which
 // lets go with the flash and pop of the strip's panel. Joined to the
 // strip's panel, it draws the bottom of the one button (jointView).
-func (h *cornerHint) view(c *ui.Context) {
-	c.Root().Background(ui.Transparent)
+func (h *cornerHint) view() {
+	c := ui.Current()
+	c.Root().Style(style.Background(style.Transparent))
+	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
 	w, ht := c.Size()
-	el := ui.Box(c.Key("corner")).Absolute().Left(0).Top(0).Size(w, ht)
+	el := ui.Box().Key("corner").Style(style.Position(style.Absolute), style.Left(0), style.Top(0)).Size(w, ht)
+	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
+	// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
 	hovered, pressed := el.Hovered(), el.Pressed()
 	if pressed && !h.pressing {
 		h.open = h.d != nil && h.d.ov != nil && h.d.ov.phase != ovHidden
@@ -420,22 +431,25 @@ func (h *cornerHint) view(c *ui.Context) {
 	now := time.Now()
 	var flash float32
 	if d := h.d; d != nil {
-		if el.Clicked() {
+		// TODO(mygo 1.0): this handler changes d.flashAt, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+		el.OnClick(func() {
 			h.click()
 			d.flashAt = now
 			if s != nil {
 				s.redraw()
 			}
-		}
+		})
 		flash = d.flash(now)
 	}
 	if flash > 0 {
+		// TODO(mygo 1.0): c.AnimationFrame is gone: an animated value (ui.NewAnimated, ui.Spring) or ui.OnFrame asks for frames while it moves; in a Draw, p.RepaintNext()
 		c.AnimationFrame()
 	}
 	if s != nil {
-		h.jointView(c, el, s, w, ht, flash)
+		h.jointView(el, s, w, ht, flash)
 		return
 	}
+	// TODO(mygo 1.0): animations keyed on an element are gone: make an animated value once (ui.AnimateTo, ui.Spring) or animate the element's style with ui.Animate(…)
 	hot := el.AnimateTo("hot", b2f(hovered || pressed), fadeQuick)
 	// A peek of the settings shows the whole mark, so that its size is
 	// seen, as the strip shows its panel.
@@ -444,21 +458,27 @@ func (h *cornerHint) view(c *ui.Context) {
 	press := el.AnimateTo("press", 1-0.08*b2f(pressed), ui.Snappy)
 	lit := max(down, flash)
 	scale := press * (1 + 0.04*flash)
-	tileBg, mark := ui.RGBA(255, 255, 255, 0.08), ui.RGB(255, 255, 255)
+	tileBg, mark := style.RGBA(255, 255, 255, 0.08), style.RGB(255, 255, 255)
 	if h.light {
-		tileBg, mark = ui.RGBA(0, 0, 0, 0.06), ui.RGB(28, 28, 30)
+		tileBg, mark = style.RGBA(0, 0, 0, 0.06), style.RGB(28, 28, 30)
 	}
 	accent, outlined := h.a.accent()
 	const inset = 4
 	el.Children(func() {
-		tile := ui.Row(c).Absolute().Left(inset).Top(inset).Size(w-2*inset, ht-2*inset).Center().Radius(4).
-			Background(tileBg.Alpha(hot).Mix(accent, lit)).Scale(scale, scale)
+		// TODO(mygo 1.0): .Background(tileBg.Alpha(hot).Mix(accent, lit)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): transforms are attributes in 1.0 (s.X, s.Y, s.Scale, s.Rotate…, or s.Pose(s.Transform{…})), animated with ui.Animate(…); ui.Transforms([]s.Transform{…}) composes them in the order given, as the calls did
+		// TODO(mygo 1.0): .Mix is not in 1.0: see docs/ui/migration.md
+		// TODO(mygo 1.0): .Alpha is not in 1.0: see docs/ui/migration.md
+		tile := ui.Row().Style(style.Position(style.Absolute), style.Left(inset), style.Top(inset), style.Align(style.Center), style.Justify(style.Center), style.Radius(4), style.Background(tileBg.Alpha(hot).Mix(accent, lit))).Size(w-2*inset, ht-2*inset).
+			Scale(scale, scale)
 		if outlined {
+			// TODO(mygo 1.0): .Border is an attribute now: put s.Border(…) in the element's Style, given a signal or a function of the state
 			tile.Border(1, accent.Alpha(max(hot, lit)))
 		}
 		tile.Children(func() {
-			ui.Box(c).Opacity(max(shown, lit)).Children(func() {
-				overviewGlyph(c, 16, mark.Mix(white, lit))
+			// TODO(mygo 1.0): .Opacity(max(shown, lit)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Opacity(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Box().Style(style.Opacity(max(shown, lit))).Children(func() {
+				overviewGlyph(16, mark.Mix(white, lit))
 			})
 		})
 	})
@@ -470,7 +490,7 @@ func (h *cornerHint) view(c *ui.Context) {
 // shown as the panel is. It holds still on a press, as the panel does
 // joined: the two would part were either to shrink. While the overview
 // shows, the panel is gone, and it is a button on its own.
-func (h *cornerHint) jointView(c *ui.Context, el ui.Element, s *strip, w, ht, flash float32) {
+func (h *cornerHint) jointView(el ui.Element, s *strip, w, ht, flash float32) {
 	a, d := h.a, h.d
 	hovered := h.hover || s.footHover
 	pressed := h.pressing || s.footPress
@@ -499,25 +519,39 @@ func (h *cornerHint) jointView(c *ui.Context, el ui.Element, s *strip, w, ht, fl
 	el.Children(func() {
 		// The bottom of the glass of the whole button; alone, it shows
 		// what it can of it.
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if b := s.glass.bmp; b != nil {
-			ui.Box(c).Absolute().Left(0).Top(0).Size(bw, ht).Radius(radii[:]...).Clip().Opacity(op).Children(func() {
+			// TODO(mygo 1.0): .Opacity(op) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Opacity(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Radius is an attribute now: put s.Radius(…) in the element's Style, given a signal or a function of the state
+			ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Overflow(style.Clip), style.Opacity(op)).Size(bw, ht).Radius(radii[:]...).Children(func() {
 				top := p.h
 				if alone {
 					top = 0
 				}
-				ui.Image(c, b).Absolute().Left(0).Top(-top).Size(bw, top+ht).Fit(ui.FillBox)
+				// TODO(mygo 1.0): .Top(-top) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Image(b).Fit(ui.FillBox).Style(style.Position(style.Absolute), style.Left(0), style.Top(-top)).Size(bw, top+ht)
 			})
 		}
-		pane := ui.Box(c).Absolute().Left(0).Top(0).Size(bw, ht).Background(bg).BorderColor(edge).Opacity(op).Radius(radii[:]...)
+		// TODO(mygo 1.0): .Background(bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .BorderColor(edge) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Opacity(op) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Opacity(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Radius is an attribute now: put s.Radius(…) in the element's Style, given a signal or a function of the state
+		pane := ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Background(bg), style.BorderColor(edge), style.Opacity(op)).Size(bw, ht).Radius(radii[:]...)
 		if alone {
+			// TODO(mygo 1.0): .BorderWidth is an attribute now: put s.BorderWidth(…) in the element's Style, given a signal or a function of the state
 			pane.BorderWidth(1)
 		} else {
 			// The bottom of the one outline: none toward the panel.
+			// TODO(mygo 1.0): .BorderWidth is an attribute now: put s.BorderWidth(…) in the element's Style, given a signal or a function of the state
 			pane.BorderWidth(0, 1, 1, 1)
 		}
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if y >= 0 && g >= 8 {
-			ui.Box(c).Absolute().Left((bw - g) / 2).Top(y).Opacity(op).Children(func() {
-				overviewGlyph(c, g, white)
+			// TODO(mygo 1.0): .Left((bw - g) / 2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Top(y) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Opacity(op) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Opacity(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Box().Style(style.Position(style.Absolute), style.Left((bw-g)/2), style.Top(y), style.Opacity(op)).Children(func() {
+				overviewGlyph(g, white)
 			})
 		}
 	})

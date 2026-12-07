@@ -4,7 +4,7 @@ import (
 	"image"
 	"math"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 )
 
 // A tile of the list of the stage's windows (lineup.go) takes the color its
@@ -139,11 +139,11 @@ const (
 
 // tileTint returns the background and the edge of a tile for a window of
 // the color r, g, b.
-func tileTint(r, g, b float64) (bg, edge ui.Color) {
+func tileTint(r, g, b float64) (bg, edge s.Color) {
 	_, c, h := toOklch(r, g, b)
 	c = min(c, tintMax)
-	bg = ui.Oklch(tintL, float32(c), float32(h)).Alpha(tintAlpha)
-	edge = ui.Oklch(tintEdgeL, float32(min(c*1.3, 0.14)), float32(h)).Alpha(0.6)
+	bg = s.Oklch(tintL, float32(c), float32(h)).Alpha(tintAlpha)
+	edge = s.Oklch(tintEdgeL, float32(min(c*1.3, 0.14)), float32(h)).Alpha(0.6)
 	return bg, edge
 }
 

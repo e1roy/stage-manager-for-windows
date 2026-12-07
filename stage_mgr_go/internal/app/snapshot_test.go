@@ -17,6 +17,7 @@ import (
 	"github.com/e1roy/stage_manager_for_windows/internal/settings"
 	"github.com/e1roy/stage_manager_for_windows/internal/update"
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -69,14 +70,16 @@ func TestSnapshots(t *testing.T) {
 	a.displays = []*display{d}
 
 	shoot := func(name string, view func(*ui.Context), w, h int, setup func(*ui.Tester)) {
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := ui.NewTester(func() {
 			// The wallpaper behind the transparent strip and overview. The
 			// settings window has a background of its own.
+			c := ui.Current()
 			if strings.HasPrefix(name, "strip") || strings.HasPrefix(name, "overview") {
+				// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
 				w, h := c.Size()
-				ui.Box(c).Absolute().Left(0).Top(0).Size(w, h).Background(ui.Hex("#4a6178"))
+				ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Background(style.Hex("#4a6178"))).Size(w, h)
 			}
-			view(c)
+			view()
 		}, w, h)
 		tt.Frame()
 		if setup != nil {
@@ -121,10 +124,10 @@ func TestSnapshots(t *testing.T) {
 	shoot("strip-staged-set.png", s.view, 220, 1000, nil)
 	d.sets[0].staged, a.settings.AllStages = false, false
 	// The badge of the stage's card as it is, and larger to see how it is made.
-	shoot("badge-large.png", func(c *ui.Context) {
-		ui.Box(c).Absolute().Left(0).Top(0).Size(300, 130).Background(ui.Hex("#4a6178"))
+	shoot("badge-large.png", func() {
+		ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Background(style.Hex("#4a6178"))).Size(300, 130)
 		for _, r := range []ui.Rect{{X: 20, Y: 17, W: 96, H: 96}, {X: 150, Y: 49, W: 32, H: 32}, {X: 210, Y: 54, W: 22, H: 22}, {X: 250, Y: 59, W: 12, H: 12}} {
-			ui.Box(c.Key(r.X)).Absolute().Left(0).Top(0).Size(300, 130).PassThrough().Children(func() { stageBadge(c, r, 1, 0) })
+			ui.Box().Key(r.X).Style(style.Position(style.Absolute), style.Left(0), style.Top(0)).Size(300, 130).PassThrough(true).Children(func() { stageBadge(r, 1, 0) })
 		}
 	}, 300, 130, nil)
 	// The same strip on the right of its display, its mirror image.
@@ -264,9 +267,9 @@ func TestSnapshots(t *testing.T) {
 		}
 		corner := func(name string, near float32, setup func(*ui.Tester)) {
 			hint.near = near
-			shoot(fmt.Sprintf("corner-%s-%s.png", theme, name), func(c *ui.Context) {
-				ui.Box(c).Absolute().Left(0).Top(0).Size(hotCorner, hotCorner).Background(ui.Hex(bar))
-				hint.view(c)
+			shoot(fmt.Sprintf("corner-%s-%s.png", theme, name), func() {
+				ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Background(style.Hex(bar))).Size(hotCorner, hotCorner)
+				hint.view()
 			}, hotCorner, hotCorner, setup)
 		}
 		corner("near", 0.5, nil)
@@ -279,9 +282,9 @@ func TestSnapshots(t *testing.T) {
 		// As wide as the settings may make it, under the pointer.
 		const wide = 200
 		hint.near = 1
-		shoot(fmt.Sprintf("corner-%s-wide.png", theme), func(c *ui.Context) {
-			ui.Box(c).Absolute().Left(0).Top(0).Size(wide, hotCorner).Background(ui.Hex(bar))
-			hint.view(c)
+		shoot(fmt.Sprintf("corner-%s-wide.png", theme), func() {
+			ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Background(style.Hex(bar))).Size(wide, hotCorner)
+			hint.view()
 		}, wide, hotCorner, func(tt *ui.Tester) { tt.Move(wide/2, hotCorner/2) })
 	}
 	// Joined to the strip's panel above it, the corner button makes one
@@ -305,15 +308,17 @@ func TestSnapshots(t *testing.T) {
 			}
 			return tt.Image()
 		}
-		top := run(func(c *ui.Context) {
+		top := run(func() {
+			c := ui.Current()
+			// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
 			w, h := c.Size()
-			ui.Box(c).Absolute().Left(0).Top(0).Size(w, h).Background(ui.Hex("#4a6178"))
-			s.view(c)
+			ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Background(style.Hex("#4a6178"))).Size(w, h)
+			s.view()
 		}, 220, 1000, setup)
 		bw := int(math.Ceil(float64(s.jointWidth())))
-		below := run(func(c *ui.Context) {
-			ui.Box(c).Absolute().Left(0).Top(0).Size(float32(bw), hotCorner).Background(ui.Hex("#1c1c1c"))
-			hint.view(c)
+		below := run(func() {
+			ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Background(style.Hex("#1c1c1c"))).Size(float32(bw), hotCorner)
+			hint.view()
 		}, bw, hotCorner, nil)
 		const crop = 160
 		out := image.NewRGBA(image.Rect(0, 0, 320, crop+hotCorner))
@@ -369,9 +374,10 @@ func TestSnapshots(t *testing.T) {
 	a.settings.Companions = []string{"tortoiseproc", "notepad", `d:\tools\paint.exe`}
 	sw := &settingsWindow{a: a}
 	sw.load()
-	dark := func(c *ui.Context) {
+	dark := func() {
+		c := ui.Current()
 		c.SetTheme(ui.DarkTheme())
-		sw.view(c)
+		sw.view()
 	}
 	for _, l := range i18n.Langs {
 		a.settings.Language = l
