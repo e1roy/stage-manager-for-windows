@@ -394,6 +394,11 @@ func (a *App) stagedOn(w catalog.Window) *display {
 // windows are not listed at all, so they never reach here.
 func (a *App) hidden(w catalog.Window) bool { return a.park.IsParked(w.HWND) }
 
+// exempt reports whether a window's app is an exception (the Exceptions
+// tab's companions): its windows stay on the desktop, never parked, as the
+// stages come and go.
+func (a *App) exempt(w catalog.Window) bool { return a.settings.Companion(w.Exe) }
+
 // groupsOf groups the windows of a display by app, in z-order.
 func (a *App) groupsOf(d *display) []*group {
 	var out []*group
@@ -640,7 +645,7 @@ func (a *App) initStage() {
 					continue
 				}
 				for _, w := range g.windows {
-					if !a.hidden(w) {
+					if !a.hidden(w) && !a.exempt(w) {
 						leaving = append(leaving, w.HWND)
 					}
 				}
@@ -903,7 +908,7 @@ func (a *App) parkStrays(d *display, groups []*group, now time.Time) {
 			continue
 		}
 		for _, w := range g.windows {
-			if !a.hidden(w) && !w.Foreground && now.Sub(a.seen[w.HWND]) > 1500*time.Millisecond {
+			if !a.hidden(w) && !a.exempt(w) && !w.Foreground && now.Sub(a.seen[w.HWND]) > 1500*time.Millisecond {
 				strays = append(strays, w.HWND)
 			}
 		}
@@ -931,6 +936,9 @@ func (a *App) reparkEscaped() {
 			continue
 		}
 		w := a.windows[i]
+		if a.exempt(w) {
+			continue
+		}
 		if d := a.displayOf(w); d != nil && a.managed(d) && !d.model.OnStage(w.App) {
 			a.park.Park(h)
 		}

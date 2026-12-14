@@ -103,7 +103,7 @@ func (a *App) start(r *switchRequest) {
 			switch {
 			case a.hidden(w) && (in || aloft && stays):
 				arriving = append(arriving, w)
-			case !stays && (aloft || !a.hidden(w)):
+			case !stays && !a.exempt(w) && (aloft || !a.hidden(w)):
 				departing = append(departing, w)
 				if !slices.Contains(leaving, g.app) {
 					leaving = append(leaving, g.app)
