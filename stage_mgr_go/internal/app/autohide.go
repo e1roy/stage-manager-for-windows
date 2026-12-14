@@ -11,12 +11,14 @@ import (
 // shows the strips again otherwise. A hidden strip takes no pointer.
 func (a *App) updateAutoHide() {
 	var hide *display
-	if fg := winapi.Foreground(); a.ready && fg != 0 && a.settings.Mode == settings.Floating && a.settings.AutoHideSidebar && a.hidesSidebar(fg) {
+	fg := winapi.Foreground()
+	if a.ready && fg != 0 && a.settings.Mode == settings.Floating && a.settings.AutoHideSidebar && a.hidesSidebar(fg) {
 		hide = a.displayByHandle(winapi.MonitorFromWindow(fg))
 	}
 	for _, d := range a.displays {
 		if on := d == hide; d.autoHidden != on {
 			d.autoHidden = on
+			debugf("auto-hide %s: %v (foreground %x)", d.mon.Device, on, fg)
 			if d.strip != nil {
 				d.strip.setAutoHidden(on)
 			}
@@ -24,15 +26,17 @@ func (a *App) updateAutoHide() {
 	}
 }
 
-// hidesSidebar reports whether a window is an app in the Exceptions tab, or
-// fills its display without a title bar or in a full-screen state the shell
-// reports. The desktop fills its display too, and is left out.
+// hidesSidebar reports whether a window is an app in the Exceptions tab's
+// companions list, or fills its display without a title bar or in a
+// full-screen state the shell reports. Apps that only keep their windows
+// together do not count: File Explorer is one, and is in front all day.
+// The desktop fills its display too, and is left out.
 func (a *App) hidesSidebar(h winapi.HWND) bool {
 	if catalog.IsDesktop(h) {
 		return false
 	}
 	pid, _ := winapi.ProcessID(h)
-	if exe := winapi.ProcessPath(pid); exe != "" && (a.settings.Companion(exe) || a.settings.KeptTogether(exe)) {
+	if exe := winapi.ProcessPath(pid); exe != "" && a.settings.Companion(exe) {
 		return true
 	}
 	full := winapi.MonitorInfo(winapi.MonitorFromWindow(h)).Monitor
