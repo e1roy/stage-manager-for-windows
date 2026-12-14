@@ -845,6 +845,11 @@ func (sw *settingsWindow) stagePane(c *ui.Context, f form, tr *i18n.Strings) {
 				sw.apply()
 			}
 		})
+		f.row(c, tr.AutoHideSidebar, tr.AutoHideSidebarDesc, func() {
+			if ui.Switch(c, &sw.s.AutoHideSidebar).Changed() {
+				sw.apply()
+			}
+		})
 		desc := tr.ClickDesktopDesc
 		if !sw.s.HideInactive {
 			desc = tr.ClickDesktopNeedsHide

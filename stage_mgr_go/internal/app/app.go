@@ -127,6 +127,9 @@ type display struct {
 	sets    []*set // the strip's cards, top first
 	onStage []*group
 	covered bool // a window on the stage covers the cards (floating mode)
+	// autoHidden is whether the foreground is a full-screen or excluded app
+	// on this display, which hides its strip (autohide.go).
+	autoHidden bool
 	// refill is set when the apps on the stage closed and left it empty,
 	// for the apps there before them to come back.
 	refill bool
@@ -1021,6 +1024,7 @@ func (a *App) applySettings(s settings.Settings) {
 	// once left out the icons' size. Settings change seldom; a frame more
 	// costs nothing.
 	a.redraw()
+	a.updateAutoHide()
 	if a.hint != nil && a.hint.visible {
 		a.hint.win.Invalidate()
 	}
