@@ -813,6 +813,17 @@ func (a *App) refill() {
 		if i >= 0 && a.displayOf(a.windows[i]) == d {
 			continue
 		}
+		if i < 0 {
+			// A full-screen game may be left out of the windows listed
+			// (WS_EX_TOPMOST), so its stage looks empty while it has the
+			// foreground. An exception on this display keeps it.
+			pid, _ := winapi.ProcessID(fg)
+			topmost := winapi.ExStyle(fg)&winapi.WsExTopmost != 0
+			debugf("refill %s: foreground %x unlisted, topmost=%v", d.mon.Device, fg, topmost)
+			if winapi.MonitorFromWindow(fg) == d.mon.Handle && a.settings.Companion(winapi.ProcessPath(pid)) {
+				continue
+			}
+		}
 		debugf("refill %s with %v, activate=%v", d.mon.Device, prev, i < 0)
 		a.switchStage(d, prev, 0, i < 0, false)
 		return
