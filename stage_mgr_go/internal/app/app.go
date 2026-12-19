@@ -127,6 +127,9 @@ type display struct {
 	sets    []*set // the strip's cards, top first
 	onStage []*group
 	covered bool // a window on the stage covers the cards (floating mode)
+	// autoHidden is whether the foreground is a full-screen or excluded app
+	// on this display, which hides its strip (autohide.go).
+	autoHidden bool
 	// refill is set when the apps on the stage closed and left it empty,
 	// for the apps there before them to come back.
 	refill bool
@@ -391,6 +394,11 @@ func (a *App) stagedOn(w catalog.Window) *display {
 // windows are not listed at all, so they never reach here.
 func (a *App) hidden(w catalog.Window) bool { return a.park.IsParked(w.HWND) }
 
+// exempt reports whether a window's app is an exception (the Exceptions
+// tab's companions): its windows stay on the desktop, never parked, as the
+// stages come and go.
+func (a *App) exempt(w catalog.Window) bool { return a.settings.Companion(w.Exe) }
+
 // groupsOf groups the windows of a display by app, in z-order.
 func (a *App) groupsOf(d *display) []*group {
 	var out []*group
@@ -637,7 +645,7 @@ func (a *App) initStage() {
 					continue
 				}
 				for _, w := range g.windows {
-					if !a.hidden(w) {
+					if !a.hidden(w) && !a.exempt(w) {
 						leaving = append(leaving, w.HWND)
 					}
 				}
@@ -805,6 +813,17 @@ func (a *App) refill() {
 		if i >= 0 && a.displayOf(a.windows[i]) == d {
 			continue
 		}
+		if i < 0 {
+			// A full-screen game may be left out of the windows listed
+			// (WS_EX_TOPMOST), so its stage looks empty while it has the
+			// foreground. An exception on this display keeps it.
+			pid, _ := winapi.ProcessID(fg)
+			topmost := winapi.ExStyle(fg)&winapi.WsExTopmost != 0
+			debugf("refill %s: foreground %x unlisted, topmost=%v", d.mon.Device, fg, topmost)
+			if winapi.MonitorFromWindow(fg) == d.mon.Handle && a.settings.Companion(winapi.ProcessPath(pid)) {
+				continue
+			}
+		}
 		debugf("refill %s with %v, activate=%v", d.mon.Device, prev, i < 0)
 		a.switchStage(d, prev, 0, i < 0, false)
 		return
@@ -900,7 +919,7 @@ func (a *App) parkStrays(d *display, groups []*group, now time.Time) {
 			continue
 		}
 		for _, w := range g.windows {
-			if !a.hidden(w) && !w.Foreground && now.Sub(a.seen[w.HWND]) > 1500*time.Millisecond {
+			if !a.hidden(w) && !a.exempt(w) && !w.Foreground && now.Sub(a.seen[w.HWND]) > 1500*time.Millisecond {
 				strays = append(strays, w.HWND)
 			}
 		}
@@ -928,6 +947,9 @@ func (a *App) reparkEscaped() {
 			continue
 		}
 		w := a.windows[i]
+		if a.exempt(w) {
+			continue
+		}
 		if d := a.displayOf(w); d != nil && a.managed(d) && !d.model.OnStage(w.App) {
 			a.park.Park(h)
 		}
@@ -1021,6 +1043,7 @@ func (a *App) applySettings(s settings.Settings) {
 	// once left out the icons' size. Settings change seldom; a frame more
 	// costs nothing.
 	a.redraw()
+	a.updateAutoHide()
 	if a.hint != nil && a.hint.visible {
 		a.hint.win.Invalidate()
 	}

@@ -111,6 +111,10 @@ type Settings struct {
 	// HideInactive moves the windows of apps that are not on the stage
 	// off the desktop; otherwise the strip only lists them.
 	HideInactive bool `json:"hideInactive"`
+	// AutoHideSidebar hides a floating strip on the display of a full-screen
+	// app or an exception, so that it cannot cover the app or take its
+	// clicks. It is on unless turned off, settings from before it included.
+	AutoHideSidebar bool `json:"autoHideSidebar"`
 	// ClickDesktopClears sends the stage to the strip when the wallpaper
 	// is clicked.
 	ClickDesktopClears bool `json:"clickDesktopClears"`
@@ -243,6 +247,7 @@ func Default() Settings {
 		FlightSpeed:        1,
 		Width:              200,
 		HideInactive:       true,
+		AutoHideSidebar:    true,
 		ClickDesktopClears: true,
 		IconScale:          1,
 		Spacing:            20,

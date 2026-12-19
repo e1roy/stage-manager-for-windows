@@ -162,6 +162,7 @@ type Strings struct {
 	HighlightOrange, HighlightGreen               string
 
 	HideInactive, HideInactiveDesc                        string
+	AutoHideSidebar, AutoHideSidebarDesc                  string
 	ClickDesktop, ClickDesktopDesc, ClickDesktopNeedsHide string
 	// MinimizeToStrip names what minimizing a window on the stage does,
 	// which MinimizeToStripDesc explains.

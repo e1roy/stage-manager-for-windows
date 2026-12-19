@@ -527,6 +527,9 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 		if a.drag != nil && h == a.drag.h {
 			a.dragOver()
 		}
+		if h == winapi.Foreground() {
+			a.updateAutoHide()
+		}
 		// Moves of parked windows are ours. Others only matter for whether
 		// a floating strip is covered.
 		if !a.park.IsParked(h) && a.settings.Mode == settings.Floating && a.coverTimer == nil && winapi.Root(h) == h {
@@ -564,6 +567,7 @@ func (a *App) onForeground(h winapi.HWND) {
 	if !a.ready {
 		return
 	}
+	a.updateAutoHide()
 	// Windows activates the next window while minimizing the old one. It
 	// must not pull a different group back onto the stage mid-restore.
 	if len(a.minimizing) > 0 {
