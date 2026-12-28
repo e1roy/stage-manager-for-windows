@@ -68,6 +68,10 @@ var excludedClasses = map[string]bool{
 	"XamlExplorerHostIslandWindow":                      true,
 }
 
+// IsShell reports whether a window is the shell's own: the wallpaper, the
+// taskbar, Task View and the like.
+func IsShell(h winapi.HWND) bool { return excludedClasses[winapi.ClassName(h)] }
+
 // IsDesktop reports whether a window is the wallpaper.
 func IsDesktop(h winapi.HWND) bool {
 	c := winapi.ClassName(h)
@@ -251,6 +255,16 @@ func (c *Catalog) resolve(h winapi.HWND, class string, pid uint32) identity {
 	}
 	c.apps[pid] = id
 	return id
+}
+
+// Exe returns the executable of the app a window belongs to, listed or not,
+// or "" when it cannot be told.
+func (c *Catalog) Exe(h winapi.HWND) string {
+	pid, _ := winapi.ProcessID(h)
+	if pid == 0 {
+		return ""
+	}
+	return c.resolve(h, winapi.ClassName(h), pid).exe
 }
 
 // Name returns the name to show for an app: the product name of its

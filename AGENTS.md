@@ -89,6 +89,7 @@ stage_mgr_go/
       bridge.go       MyGo 1.0 过渡层 `surface`：自绘窗口（侧边栏、触发角、概览、飞行层）分成若干“区”（`region`），各区从普通状态重画（`redrawRegion`，侧边栏的面板和舞台窗口列表用 `strip.redrawFront`；整体 `redraw` 先跑布局 `prepare` 再重画所有区，`prepare` 报告布局有没有变）；根元素接住指针、按各区登记的 `target` 分发（拖动走 `drag`/`release(canceled)` 回调）；测试里只在手动改了状态后用 `frame(tt)`，只发输入用 `tt.Frame()`；按 key 的补间 `to` 是带速度的弹簧、遵守 ReduceMotion；区重画中要改的 `ui.Animated` 用 `aim`/`jumpTo`/`soon` 推到下一帧
       strip.go        侧边栏窗口：摆放、AppBar、浮动显示/隐藏、点击穿透；收到 `TaskbarCreated`（Explorer 重启）后重新占位
       stripview.go    侧边栏界面：卡片、透视、悬停、拖动、右键菜单、悬停时右上角的关闭按钮（关掉整张卡片的窗口）、底部概览面板、上一个舞台的虚线框（`MarkPrevious`）、台前那张卡片的“幽灵”样式（`AllStages`：半透明加灰度、右下角绿色对钩，指针移上去或点击都左右震动一下；刚点卡片切过来的 `StagedBack` 秒内再点它则回到上一个舞台，`App.backTo`）
+      autohide.go     浮动侧边栏给全屏应用和例外应用让位（`AutoHideSidebar`）：`fullScreen` 判断全屏（`winapi/fullscreen.go`），事件驱动，`refresh` 兜底
       layout.go       纯几何：卡片布局、窗口叠放、图标位置、右侧镜像（有单测）
       media.go        静帧（PrintWindow）与图标缓存、内存预算（Quality / LightFlights）
       rest.go         飞行静帧的闲置压缩：`restAfter` 没用过的飞行图无损压缩（flate）后放掉原图，悬停、切换、打开概览前由 `media.prepare` 在 goroutine 里解压；收起后把内存还给系统；GC 余量 `gcPercent`（有单测）
@@ -124,6 +125,7 @@ stage_mgr_go/
 - **停放而不是最小化**：隐藏窗口一律走 `parking.Service`（移到同一显示器旁的桌面外，保持 DPI），每次变动写日志。绕过它直接 `SetWindowPos` 移走窗口，崩溃后窗口就回不来了。开启 `HideInactive` 时最小化台前窗口分两种（设置 `MinimizeToStrip`，默认关）：关着时交给 Windows，窗口进任务栏，`settleMinimize` 在舞台上没有别的窗口时换回上一个舞台（`Previous`），否则舞台不变、焦点若落到停放的窗口上就拉回舞台；打开时经 `events.go` 的异步还原再走正常切换，把所在舞台组合收进侧边栏并换回上一个舞台（台前窗口的最小化/还原动画因此一直关着，见 `events.go: syncCalm`，否则会先缩进任务栏再放大回来）。点标题栏的最小化按钮不走这条路：`HookMinButton`（只在 `MinimizeToStrip` 打开时装）在点击到达窗口前吞掉它，直接 `switchStage`，窗口不会先消失再出现；点任务栏上台前窗口的按钮也一样截下（`aimTaskbar`）；Win+Down、不回答 HTMINBUTTON 的自绘标题栏、任务栏按钮还没列出来时的点击仍走异步还原；其他最小化窗口仍交给任务栏。Win+D/Win+M 通过独立低级钩子 `HookWinDesktop` 清空受管理舞台，不切换还原；关闭隐藏非台前窗口时释放钩子。
 - **显式状态机**：有先后顺序的生命周期用一个阶段枚举加迁移表表示，不要用几个布尔量拼：`switch.go` 的 `hold`（舞台归谁：无 / 切换 / 概览，`take`/`letGo`）、`flights.go` 的 `tripPhase`（`tripNext`）、`overview.go` 的 `overviewPhase`（`overviewNext`）、`events.go` 的 `minimizeStep`。`trip` 和 `overview` 的迁移一律走 `to(...)`，它拒绝表里没有的迁移，晚到的定时器和事件因此不会把阶段往回拨；`hold` 只能由持有者 `letGo`。新增阶段先改表，再在 `phases_test.go` 里补路线。
 - **分层**：`winapi` 不持有应用状态；`stage` 不认识 HWND（规则改动先在 `stage` 里写测试）；纯几何放 `layout.go`。新逻辑放进对应层，别把 Win32 调用塞进 `stage`/`settings`。
+- **例外应用不归舞台管**：`settings.Companions` 里的应用由 `App.listWindows` 分到 `a.free`，不进 `a.windows`，所以没有卡片、不拍静帧、不停放、不接管最小化。重新列窗口一律用 `a.listWindows()`，不要直接调 `a.cat.Windows()`，也不要在各处零散判断例外。
 - **依赖**：除 MyGo 外不引入第三方依赖，不用 cgo。Windows 专用文件加 `//go:build windows`。
 - **设置**：新增设置项要同时改 `Settings`、`Default()`、`Normalize()`（如有范围）、`Equal/Clone`（如是引用类型）、`settingsview.go` 和 `applySettings`。
 - **界面文字**：用户看得到的字一律走 `a.tr()`（`i18n.Strings`），不要在代码里写死中文。新增文字要在 `i18n.Strings` 加字段并补齐四种语言，`TestComplete` 会检查缺失和格式动词是否一致。设置里语言为空表示跟随 Windows 显示语言。

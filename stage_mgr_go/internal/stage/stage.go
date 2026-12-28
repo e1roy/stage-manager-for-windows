@@ -84,19 +84,6 @@ func (d *Display) SetOf(app string) []string {
 	return []string{app}
 }
 
-// Coming returns the apps on the stage once the user goes to a window of
-// app: its set, in place of those there. A companion, a tool used for a
-// moment beside the app it was opened from, joins them instead, unless it
-// is in a set with other apps: then the user is going back to that set.
-func (d *Display) Coming(app string, companion bool) []string {
-	if companion && !d.Empty() && !d.OnStage(app) {
-		if i := d.setIndex(app); i < 0 || len(d.sets[i]) == 1 {
-			return append(d.Stage(), app)
-		}
-	}
-	return d.SetOf(app)
-}
-
 func (d *Display) setIndex(app string) int {
 	return slices.IndexFunc(d.sets, func(s []string) bool { return slices.Contains(s, app) })
 }

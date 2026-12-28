@@ -140,7 +140,7 @@ func (a *App) peekStart(h winapi.HWND) {
 			if !ok {
 				return
 			}
-			a.windows = a.cat.Windows()
+			a.listWindows()
 			for _, w := range a.windows {
 				if a.park.IsParked(w.HWND) && buttonOf(b, w, a.cat.Name(w)) {
 					a.park.Lift(w.HWND)

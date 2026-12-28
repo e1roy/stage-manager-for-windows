@@ -332,19 +332,8 @@ func (s *strip) approach(cur winapi.Point) {
 	s.redrawFront()
 }
 
-// setAutoHidden hides a floating strip at once while its display's app is
-// full screen or an exception, and lets the edge bring it out again after.
-func (s *strip) setAutoHidden(on bool) {
-	if !on {
-		return
-	}
-	s.setShown(false)
-	if s.visible {
-		s.win.Hide()
-		s.visible = false
-	}
-}
-
+// setShown slides the strip in or out. A floating one stays hidden while its
+// display's app is full screen or an exception (autohide.go).
 func (s *strip) setShown(v bool) {
 	if v && s.d.autoHidden {
 		return

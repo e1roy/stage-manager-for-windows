@@ -331,7 +331,7 @@ func (a *App) openOverviews(ds []*display, asked time.Time) {
 		}
 		return
 	}
-	a.windows = a.cat.Windows()
+	a.listWindows()
 	debugf("overviews open on %d displays", len(want))
 	for _, d := range want {
 		a.openOverviewOn(d)

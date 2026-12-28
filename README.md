@@ -58,7 +58,8 @@ Only the app you're using stays on the desktop. Everything else is grouped by ap
 - **Right-click a card** to switch to it, add it to the stage, split a group, or close its windows. **Hover a card** and click the round × at its top right to close the app; a card of several apps closes all of their windows.
 - **List every stage in the strip, the current one too** (Settings → Sidebar, off by default) keeps the cards in place as you switch: the app on stage keeps its slot as a translucent, grayed "ghost" with a green check; opacity and grayscale are adjustable, and hovering or clicking it just shakes it to say it's already open — except right after you switched to it by its card, when another click takes you back to the stage before (within 10 seconds by default; adjustable, or off). The app leaving the stage returns to its own slot, new apps join at the bottom, and the strip scrolls to a slot out of view. The on-stage card can be split too.
 - **Separate windows of the same app** (Settings → Stage, off by default): every window gets its own card and stage, so one click brings back just that window. Apps in the "Apps that keep their windows together" list below it still share one card — File Explorer by default. Add them from running apps or an exe, or use the card's right-click menu, which appears only with this setting on.
-- **Companions** (Settings → Exceptions): tools opened briefly beside an app — a TortoiseSVN or TortoiseGit commit dialog, for instance — join the stage instead of taking it. Both are listed by default; add programs from running apps or by browsing an exe.
+- **Exceptions** (Settings → Exceptions): apps Stage Manager leaves alone. Their windows stay on the desktop, get no card and never go to the strip, and opening one leaves the stage as it is — for games, or tools opened briefly such as the TortoiseSVN and TortoiseGit commit dialogs, both listed by default. Add programs from running apps or by browsing an exe.
+- **Full screen**: in floating mode the strip stays hidden on a display while a full-screen app or an exception is in front there (Settings → Sidebar, on by default).
 - **Packaged apps** such as Calculator and Photos wear the icon the Start menu and taskbar show for them.
 - **Nothing gets lost.** Off-stage windows are parked just outside the desktop rather than minimized, so they keep their size and state. Every move is journaled: quitting or signing out puts them all back, after a crash the next start restores them from the journal, and the watchdog does the same if the UI thread stops responding. A taskbar thumbnail peek brings one home for a moment, and the tray menu can recover windows that ended up off-screen.
 
@@ -112,7 +113,7 @@ Download the installer from [Releases](https://github.com/e1roy/stage-manager-fo
 | Sidebar | Fixed/Floating style, width, icon size, spacing, card position, 3D perspective; stage window list, previous-stage outline, list every stage (opacity, grayscale) |
 | Stage | Hide windows off the stage, click desktop to clear, minimize to the sidebar, separate windows of the same app and its exception list, animation speed/quality, lighter animation on high-DPI displays |
 | All Windows | Win+Tab, panel width/height/opacity/blur, corner button width, highlight color |
-| Exceptions | Companion apps |
+| Exceptions | Apps left alone |
 | About | Local and latest version, Check now, automatic update checks |
 
 ## Known issues

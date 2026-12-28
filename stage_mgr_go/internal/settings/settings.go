@@ -181,10 +181,10 @@ type Settings struct {
 	// red dot on the tray icon and on the about pane tells. It is on
 	// unless turned off, settings from before it included.
 	CheckUpdates bool `json:"checkUpdates"`
-	// Companions lists apps whose windows join the stage rather than take
-	// it: tools used for a moment beside the app that opened them, as
-	// TortoiseSVN's commit dialog is beside the file manager it was opened
-	// from. An entry is an executable's name without ".exe", for every
+	// Companions lists the exceptions: apps whose windows Stage Manager
+	// leaves alone, on the desktop whatever is on the stage, as games, or
+	// tools used for a moment beside the app that opened them, as
+	// TortoiseSVN's commit dialog is beside the file manager. An entry is an executable's name without ".exe", for every
 	// copy of it, or its full path, for that one.
 	Companions []string `json:"companions"`
 	// SplitWindows gives every window a card and a stage of its own, rather

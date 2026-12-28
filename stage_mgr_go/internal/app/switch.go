@@ -87,7 +87,7 @@ func (a *App) start(r *switchRequest) {
 		return
 	}
 	sw := newStopwatch()
-	a.windows = a.cat.Windows()
+	a.listWindows()
 	sw.lap("list windows")
 	groups := a.groupsOf(d)
 	// The windows of a switch that was taken over are parked, and show on
@@ -103,7 +103,7 @@ func (a *App) start(r *switchRequest) {
 			switch {
 			case a.hidden(w) && (in || aloft && stays):
 				arriving = append(arriving, w)
-			case !stays && !a.exempt(w) && (aloft || !a.hidden(w)):
+			case !stays && (aloft || !a.hidden(w)):
 				departing = append(departing, w)
 				if !slices.Contains(leaving, g.app) {
 					leaving = append(leaving, g.app)

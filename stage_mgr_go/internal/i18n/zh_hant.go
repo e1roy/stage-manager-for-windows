@@ -115,8 +115,8 @@ var zhHant = Strings{
 	KeepTogetherEmpty: "沒有例外應用程式，每個應用程式的視窗都分開放。",
 	KeepTogetherLabel: "合併此應用程式的視窗",
 
-	CompanionLabel: "開啟時不收起目前的應用程式",
-	CompanionTip:   "清單中的應用程式開啟視窗時，會和你正在使用的應用程式一起留在桌面上，不會把它收進側邊欄；關閉後桌面恢復原樣。適合 TortoiseSVN 提交視窗這類用一下就關的工具。",
+	CompanionLabel: "不受管理的應用程式",
+	CompanionTip:   "清單中的應用程式，視窗一直留在桌面上：沒有卡片，也不會收進側邊欄；開啟時不會收起目前的應用程式。適合遊戲，以及 TortoiseSVN 提交視窗這類用一下就關的工具。",
 	Programs:       "程式",
 
 	AppName:       "幕前調度",

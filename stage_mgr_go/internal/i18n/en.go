@@ -82,7 +82,7 @@ var en = Strings{
 
 	HideInactive:        "Hide windows off the stage",
 	HideInactiveDesc:    "Only the current app stays on the desktop; other apps go to the sidebar. When off, the sidebar just lists them.",
-	AutoHideSidebar:     "Hide the sidebar for full-screen apps",
+	AutoHideSidebar:     "Hide the sidebar for full-screen apps and exceptions",
 	AutoHideSidebarDesc: "A floating sidebar hides on the display of a full-screen game or video, or of an app in the Exceptions tab, so it cannot cover the app or take its clicks. It comes back when that app is no longer in front.",
 	ClickDesktop:        "Click the desktop to clear the stage",
 	ClickDesktopDesc:    "Clicking the wallpaper sends the apps on the stage to the sidebar.",
@@ -114,8 +114,8 @@ var en = Strings{
 	KeepTogetherEmpty: "No exceptions: the windows of every app are separate.",
 	KeepTogetherLabel: "Keep this app's windows together",
 
-	CompanionLabel: "Keep the current app when opened",
-	CompanionTip:   "When an app in this list opens a window, it stays on the desktop with the app you're using instead of sending that app to the sidebar; once it's closed, the desktop is as it was. Good for tools used for a moment, like TortoiseSVN's commit dialog.",
+	CompanionLabel: "Apps left alone",
+	CompanionTip:   "Windows of the apps in this list stay on the desktop: they get no card and never go to the sidebar, and opening one leaves the current app where it is. Good for games, and for tools used for a moment, like TortoiseSVN's commit dialog.",
 	Programs:       "Programs",
 
 	AppName:       "Stage Manager",

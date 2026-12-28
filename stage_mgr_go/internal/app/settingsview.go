@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/e1roy/stage_manager_for_windows/internal/catalog"
 	"github.com/e1roy/stage_manager_for_windows/internal/i18n"
 	"github.com/e1roy/stage_manager_for_windows/internal/settings"
 	"github.com/e1roy/stage_manager_for_windows/internal/update"
@@ -210,6 +211,9 @@ func (sw *settingsWindow) running() []*group {
 				add(g)
 			}
 		}
+	}
+	for _, w := range sw.a.free {
+		add(&group{app: w.App, name: sw.a.cat.Name(w), windows: []catalog.Window{w}})
 	}
 	return out
 }
@@ -856,6 +860,12 @@ func (sw *settingsWindow) stripPane(f form, tr *i18n.Strings) {
 			}, tr.Fixed, tr.Floating)
 		}, option{tr.Fixed, tr.FixedDesc, func() bool { return mode.Get() == 0 }},
 			option{tr.Floating, tr.FloatingDesc, func() bool { return mode.Get() == 1 }})
+		// A fixed strip never hides: the row is dim then.
+		floating := f
+		floating.needs = mirrorOf(sw, "floating", func() bool { return sw.s.Mode == settings.Floating })
+		floating.row(tr.AutoHideSidebar, tr.AutoHideSidebarDesc, func() {
+			floating.toggle(&sw.s.AutoHideSidebar, tr.AutoHideSidebar)
+		})
 		f.row(tr.Width, "", func() {
 			f.slider(&sw.s.Width, settings.MinWidth, settings.MaxWidth, 0, def.Width, px, func() {
 				// Rounded now, as it is applied only once it rests.
@@ -1073,7 +1083,6 @@ func (sw *settingsWindow) stagePane(f form, tr *i18n.Strings) {
 		f.child(&sw.s.HideInactive, tr.MinimizeToStrip, tr.MinimizeToStripDesc, tr.ClickDesktopNeedsHide, func(f form) {
 			f.toggle(&sw.s.MinimizeToStrip, tr.MinimizeToStrip)
 		})
-		f.row(tr.AutoHideSidebar, tr.AutoHideSidebarDesc, func() { f.toggle(&sw.s.AutoHideSidebar, tr.AutoHideSidebar) })
 	})
 	f.section(tr.Grouping, func() {
 		f.row(tr.SplitWindows, tr.SplitWindowsDesc, func() { f.toggle(&sw.s.SplitWindows, tr.SplitWindows) })

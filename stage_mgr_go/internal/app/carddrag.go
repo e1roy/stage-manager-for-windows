@@ -363,7 +363,7 @@ func (a *App) moveSet(to *display, s *set, at int, drop winapi.Rect) {
 	if !a.ready || a.quitting || !a.managed(to) {
 		return
 	}
-	a.windows = a.cat.Windows()
+	a.listWindows()
 	from := a.displayOf(s.front())
 	if from == nil || from == to || from.landingOf(s) {
 		return
@@ -395,7 +395,7 @@ func (a *App) moveSet(to *display, s *set, at int, drop winapi.Rect) {
 		winapi.Move(w.HWND, w.Rect.Left+dx, w.Rect.Top+dy)
 	}
 	a.park.Unpark(show...)
-	a.windows = a.cat.Windows()
+	a.listWindows()
 	now := time.Now()
 	to.model.Insert(apps, at)
 	a.arrange(from, a.groupsOf(from), now)

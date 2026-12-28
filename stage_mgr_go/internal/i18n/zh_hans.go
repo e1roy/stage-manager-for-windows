@@ -114,8 +114,8 @@ var zhHans = Strings{
 	KeepTogetherEmpty: "没有例外应用，每个应用的窗口都分开放。",
 	KeepTogetherLabel: "合并此应用的窗口",
 
-	CompanionLabel: "打开时不收起当前应用",
-	CompanionTip:   "列表里的应用打开窗口时，会和你正在用的应用一起留在桌面上，不会把它收进侧边栏；关掉后桌面回到原样。适合 TortoiseSVN 提交框这类用一下就关的工具。",
+	CompanionLabel: "不受管理的应用",
+	CompanionTip:   "列表里的应用，窗口一直留在桌面上：没有卡片，也不会收进侧边栏；打开时不会收起当前应用。适合游戏，以及 TortoiseSVN 提交框这类用一下就关的工具。",
 	Programs:       "程序",
 
 	AppName:       "台前调度",

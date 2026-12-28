@@ -432,7 +432,7 @@ func (a *App) settleMinimize(h winapi.HWND, t *minimizeTarget) {
 	if !a.live(t.d) {
 		return
 	}
-	a.windows = a.cat.Windows()
+	a.listWindows()
 	var left []catalog.Window
 	for _, w := range a.windows {
 		if w.HWND != t.root && !a.hidden(w) && a.displayOf(w) == t.d && t.d.model.OnStage(w.App) {
@@ -496,6 +496,11 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 	}
 	switch event {
 	case winapi.EventSystemMinimizeStart:
+		if _, ok := a.freed(h); ok {
+			// Windows' alone, but the foreground it leaves goes to another
+			// window, as when one closes.
+			a.noteClosed(h)
+		}
 		a.onMinimizeStart(h)
 		return
 	case winapi.EventSystemMinimizeEnd:
@@ -646,8 +651,13 @@ func (a *App) settleForeground() {
 		return
 	}
 	root := catalog.RootOwner(h)
-	a.windows = a.cat.Windows()
+	a.listWindows()
 	w, ok := a.listed(root)
+	if !ok && a.exempt(root) {
+		// An exception comes in front of the stage and leaves it as it is.
+		a.fg.h = 0
+		return
+	}
 	if !ok {
 		// New windows often get their title, or show, a moment after
 		// they are activated.
@@ -683,14 +693,27 @@ func (a *App) settleForeground() {
 	}
 	// The app comes with the apps of its set, as on macOS. The system
 	// already brought its window up: the stage it leaves fades under it.
-	// A companion, as a TortoiseSVN dialog opened from the file manager,
-	// comes beside the stage instead and leaves it with its windows.
-	a.switchStage(d, d.model.Coming(w.App, a.settings.Companion(w.Exe)), w.HWND, false, true)
+	a.switchStage(d, d.model.SetOf(w.App), w.HWND, false, true)
 }
 
-// noteClosed remembers a window that closed or hid while on a stage, for
-// keepStage.
+// freed is the window of handle h, of an exception, as last listed.
+func (a *App) freed(h winapi.HWND) (catalog.Window, bool) {
+	i := slices.IndexFunc(a.free, func(w catalog.Window) bool { return w.HWND == h })
+	if i < 0 {
+		return catalog.Window{}, false
+	}
+	return a.free[i], true
+}
+
+// noteClosed remembers a window that closed or hid while on a stage, or
+// beside one as those of exceptions are, for keepStage.
 func (a *App) noteClosed(h winapi.HWND) {
+	if w, ok := a.freed(h); ok {
+		if d := a.displayOf(w); d != nil && a.managed(d) && !d.model.Empty() {
+			a.closed.h, a.closed.d, a.closed.at = h, d, time.Now()
+		}
+		return
+	}
 	w, ok := a.listed(h)
 	if !ok || a.park.IsParked(h) {
 		return

@@ -106,7 +106,7 @@ func (a *App) windowMoved(h winapi.HWND) {
 	if !a.ready || a.park.IsParked(h) {
 		return
 	}
-	a.windows = a.cat.Windows()
+	a.listWindows()
 	w, ok := a.listed(h)
 	if !ok {
 		return

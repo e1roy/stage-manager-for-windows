@@ -180,8 +180,11 @@ type App struct {
 
 	displays []*display // primary first
 	windows  []catalog.Window
-	seen     map[winapi.HWND]time.Time // when a window was first listed
-	lost     map[winapi.HWND]time.Time // when a window was first seen off every display, unparked
+	// free are the windows of the exceptions, which no stage or strip knows
+	// of (listWindows).
+	free []catalog.Window
+	seen map[winapi.HWND]time.Time // when a window was first listed
+	lost map[winapi.HWND]time.Time // when a window was first seen off every display, unparked
 
 	ready bool // the first stage is set
 	// hold is what has the stages to itself (switch.go): a switch, the
@@ -401,10 +404,41 @@ func (a *App) stagedOn(w catalog.Window) *display {
 // windows are not listed at all, so they never reach here.
 func (a *App) hidden(w catalog.Window) bool { return a.park.IsParked(w.HWND) }
 
-// exempt reports whether a window's app is an exception (the Exceptions
-// tab's companions): its windows stay on the desktop, never parked, as the
-// stages come and go.
-func (a *App) exempt(w catalog.Window) bool { return a.settings.Companion(w.Exe) }
+// exempt reports whether a window is one of an exception (the Exceptions
+// tab's companions), listed or not: an always-on-top game never is.
+func (a *App) exempt(h winapi.HWND) bool { return a.settings.Companion(a.cat.Exe(h)) }
+
+// listWindows lists the windows again. The one way to, so that those of the
+// exceptions stay out of everything Stage Manager does with windows: they
+// have no card, are never captured or parked, and stay on the desktop as
+// the stages come and go.
+func (a *App) listWindows() { a.sortOut(a.cat.Windows()) }
+
+// sortOut tells the windows Stage Manager arranges from the exceptions'.
+func (a *App) sortOut(ws []catalog.Window) {
+	a.windows, a.free = nil, nil
+	for _, w := range ws {
+		if a.settings.Companion(w.Exe) {
+			a.free = append(a.free, w)
+		} else {
+			a.windows = append(a.windows, w)
+		}
+	}
+}
+
+// letFree brings home the windows of exceptions that are still parked, as
+// those of an app made one while it was in the strip.
+func (a *App) letFree() {
+	var hs []winapi.HWND
+	for _, w := range a.free {
+		if a.hidden(w) {
+			hs = append(hs, w.HWND)
+		}
+	}
+	if len(hs) > 0 {
+		a.park.Unpark(hs...)
+	}
+}
 
 // groupsOf groups the windows of a display by app, in z-order.
 func (a *App) groupsOf(d *display) []*group {
@@ -517,7 +551,7 @@ func (a *App) syncDisplays() {
 
 // frontApp returns the front-most app showing on a display, or "".
 func (a *App) frontApp(d *display) string {
-	a.windows = a.cat.Windows()
+	a.listWindows()
 	for _, g := range a.groupsOf(d) {
 		if showing(a, g) {
 			return g.app
@@ -623,7 +657,7 @@ func (a *App) displaysChanged() {
 // initStage puts on each display's stage the app the user is in, or the
 // front-most app showing there, and parks the others.
 func (a *App) initStage() {
-	a.windows = a.cat.Windows()
+	a.listWindows()
 	now := time.Now()
 	fg := catalog.RootOwner(winapi.Foreground())
 	var leaving []winapi.HWND
@@ -653,7 +687,7 @@ func (a *App) initStage() {
 					continue
 				}
 				for _, w := range g.windows {
-					if !a.hidden(w) && !a.exempt(w) {
+					if !a.hidden(w) {
 						leaving = append(leaving, w.HWND)
 					}
 				}
@@ -692,6 +726,8 @@ func (a *App) refresh() {
 	// goes on.
 	if !a.quitting {
 		a.park.Chase()
+		// For the full-screen changes no event told of.
+		a.updateAutoHide()
 	}
 	// While a peek shows, the parked windows are home on purpose and must
 	// not be taken for strays.
@@ -705,7 +741,8 @@ func (a *App) refresh() {
 		return
 	}
 	a.reparkEscaped()
-	a.windows = a.cat.Windows()
+	a.listWindows()
+	a.letFree()
 	if a.followMoved() {
 		return
 	}
@@ -810,31 +847,31 @@ func (a *App) refill() {
 			a.refreshSoon()
 			return
 		}
-		d.refill = false
 		prev := d.model.Previous()
 		if prev == nil {
+			d.refill = false
 			continue
 		}
 		// The apps come back in front only when nothing else is: a window
 		// the foreground went to on another display keeps it.
 		fg := catalog.RootOwner(winapi.Foreground())
-		i := slices.IndexFunc(a.windows, func(w catalog.Window) bool { return w.HWND == fg })
-		if i >= 0 && a.displayOf(a.windows[i]) == d {
+		w, ok := a.listed(fg)
+		if ok && a.displayOf(w) == d {
+			d.refill = false
 			continue
 		}
-		if i < 0 {
-			// A full-screen game may be left out of the windows listed
-			// (WS_EX_TOPMOST), so its stage looks empty while it has the
-			// foreground. An exception on this display keeps it.
-			pid, _ := winapi.ProcessID(fg)
-			topmost := winapi.ExStyle(fg)&winapi.WsExTopmost != 0
-			debugf("refill %s: foreground %x unlisted, topmost=%v", d.mon.Device, fg, topmost)
-			if winapi.MonitorFromWindow(fg) == d.mon.Handle && a.settings.Companion(winapi.ProcessPath(pid)) {
-				continue
-			}
+		// Exceptions are not listed, nor are full-screen games on top of all
+		// windows. The user is in them all the same: the stage under one waits
+		// until it is no longer in front, and one on another display keeps the
+		// foreground.
+		held := !ok && (a.exempt(fg) || fullScreen(fg))
+		if held && winapi.MonitorFromWindow(fg) == d.mon.Handle {
+			continue
 		}
-		debugf("refill %s with %v, activate=%v", d.mon.Device, prev, i < 0)
-		a.switchStage(d, prev, 0, i < 0, false)
+		d.refill = false
+		activate := !ok && !held
+		debugf("refill %s with %v, activate=%v", d.mon.Device, prev, activate)
+		a.switchStage(d, prev, 0, activate, false)
 		return
 	}
 }
@@ -861,7 +898,7 @@ func sameGrouping(x, y settings.Settings) bool {
 func (a *App) regroup() {
 	debugf("regroup: split=%v keep together %q", a.settings.SplitWindows, a.settings.KeepTogether)
 	a.grouping = a.settings.Clone()
-	a.windows = a.cat.Windows()
+	a.listWindows()
 	now := time.Now()
 	for _, d := range a.displays {
 		if !a.managed(d) {
@@ -928,7 +965,7 @@ func (a *App) parkStrays(d *display, groups []*group, now time.Time) {
 			continue
 		}
 		for _, w := range g.windows {
-			if !a.hidden(w) && !a.exempt(w) && !w.Foreground && now.Sub(a.seen[w.HWND]) > 1500*time.Millisecond {
+			if !a.hidden(w) && !w.Foreground && now.Sub(a.seen[w.HWND]) > 1500*time.Millisecond {
 				strays = append(strays, w.HWND)
 			}
 		}
@@ -956,16 +993,14 @@ func (a *App) reparkEscaped() {
 			continue
 		}
 		w := a.windows[i]
-		if a.exempt(w) {
-			continue
-		}
 		if d := a.displayOf(w); d != nil && a.managed(d) && !d.model.OnStage(w.App) {
 			a.park.Park(h)
 		}
 	}
 }
 
-// covered reports whether a window on the stage overlaps a floating strip's cards.
+// covered reports whether a window on the stage, or of an exception on the
+// display, overlaps a floating strip's cards.
 func (a *App) covered(d *display) bool {
 	if d.strip == nil || a.settings.Mode != settings.Floating {
 		return false
@@ -974,14 +1009,11 @@ func (a *App) covered(d *display) bool {
 	if band.Empty() {
 		return false
 	}
-	for _, g := range d.onStage {
-		for _, w := range g.windows {
-			if !a.hidden(w) && winapi.IsWindow(w.HWND) && !winapi.IsIconic(w.HWND) && winapi.FrameBounds(w.HWND).Intersects(band) {
-				return true
-			}
-		}
+	over := func(w catalog.Window) bool {
+		return !a.hidden(w) && winapi.IsWindow(w.HWND) && !winapi.IsIconic(w.HWND) && winapi.FrameBounds(w.HWND).Intersects(band)
 	}
-	return false
+	return slices.ContainsFunc(d.onStage, func(g *group) bool { return slices.ContainsFunc(g.windows, over) }) ||
+		slices.ContainsFunc(a.free, over)
 }
 
 // redraw asks every strip to draw again.
@@ -1044,6 +1076,16 @@ func (a *App) applySettings(s settings.Settings) {
 		a.showUpdate()
 		if a.settingsUI != nil {
 			a.settingsUI.win.SetTitle(a.tr().SettingsTitle)
+		}
+	}
+	if !slices.Equal(old.Companions, s.Companions) {
+		// An app made an exception leaves its stage here rather than as one
+		// that closed, which would bring back the stage before (refill).
+		a.listWindows()
+		for _, w := range a.free {
+			for _, d := range a.displays {
+				d.model.Leave(w.App)
+			}
 		}
 	}
 	// Most settings show in the strips, the panels or the corner button.

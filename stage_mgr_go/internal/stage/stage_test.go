@@ -248,42 +248,6 @@ func TestPreviousComesBackAsItsSet(t *testing.T) {
 	}
 }
 
-func TestCompanionJoinsTheStage(t *testing.T) {
-	var d Display
-	d.Init("files", t0)
-	d.Strip([]string{"files", "chrome"})
-	// A commit dialog opened from the file manager comes beside it.
-	if got, want := d.Coming("svn", true), []string{"files", "svn"}; !slices.Equal(got, want) {
-		t.Fatalf("coming %v, want %v", got, want)
-	}
-	if got, want := d.Coming("chrome", false), []string{"chrome"}; !slices.Equal(got, want) {
-		t.Fatalf("coming %v, want %v", got, want)
-	}
-	// On an empty stage it is the stage.
-	var e Display
-	if got, want := e.Coming("svn", true), []string{"svn"}; !slices.Equal(got, want) {
-		t.Fatalf("coming %v on an empty stage, want %v", got, want)
-	}
-}
-
-func TestCompanionInASetBringsTheSet(t *testing.T) {
-	var d Display
-	d.Init("files", t0)
-	d.Strip([]string{"files", "svn", "chrome"})
-	d.Switch(d.Coming("svn", true), t0)
-	// The user leaves for another app mid-commit and comes back to the
-	// dialog: the file manager comes back with it.
-	d.Switch([]string{"chrome"}, t0)
-	if got, want := d.Coming("svn", true), []string{"files", "svn"}; !slices.Equal(got, want) {
-		t.Fatalf("coming %v, want %v", got, want)
-	}
-	// Alone in the strip, it joins.
-	d.Split("svn")
-	if got, want := d.Coming("svn", true), []string{"chrome", "svn"}; !slices.Equal(got, want) {
-		t.Fatalf("coming %v, want %v", got, want)
-	}
-}
-
 func TestInsertPutsSetInSlot(t *testing.T) {
 	var d Display
 	d.Init("code", t0)
