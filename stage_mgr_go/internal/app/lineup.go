@@ -357,7 +357,7 @@ func (s *strip) lineMore(r ui.Rect, n int) {
 	hot := v.to(key, b2f(v.hovered(key)), fadeQuick)
 	ui.Row().Style(posRect(r), style.Radius(8), style.Align(style.Center), style.Justify(style.Center),
 		style.Background(lineupTile.Mix(lineupTileHot, hot)), style.BorderWidth(1), style.BorderColor(lineupEdge)).Children(func() {
-		ui.Text(fmt.Sprintf(s.a.tr().StageListMore, n)).Style(style.FontSize(11), style.TextColor(lineupMuted.Mix(white, hot)), style.MaxLines(1))
+		ui.Textf(s.a.tr().StageListMore, n).Style(style.FontSize(11), style.TextColor(lineupMuted.Mix(white, hot)), style.MaxLines(1))
 	})
 }
 
@@ -533,7 +533,7 @@ func (s *strip) sampleTints() {
 // fadeColor returns a color that goes to c, under key, as a tile's color
 // changes.
 func (v *surface) fadeColor(key linePart, c style.Color) style.Color {
-	a := ui.Animation{Duration: tintFade, NonMotion: true}
+	a := fadeOver(tintFade)
 	part := func(p string) linePart { return linePart{key.h, key.part + p} }
 	r := v.to(part("r"), float32(c.R), a)
 	g := v.to(part("g"), float32(c.G), a)

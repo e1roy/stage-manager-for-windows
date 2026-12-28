@@ -62,6 +62,7 @@ const (
 	SwpNoOwnerZOrder  = 0x0200
 	SwpAsyncWindowPos = 0x4000
 	SwpFrameChanged   = 0x0020
+	SwpShowWindow     = 0x0040
 
 	HwndTop       HWND = 0
 	HwndTopmost   HWND = ^HWND(0)     // -1
@@ -192,9 +193,6 @@ func SetTransitionsDisabled(h HWND, disabled bool) {
 	}
 	procDwmSetWindowAttribute.Call(uintptr(h), dwmwaTransitionsForceDisabled, uintptr(unsafe.Pointer(&v)), 4)
 }
-
-// DwmFlush waits for the next composition pass.
-func DwmFlush() { procDwmFlush.Call() }
 
 func Title(h HWND) string {
 	n, _, _ := procGetWindowTextLengthW.Call(uintptr(h))

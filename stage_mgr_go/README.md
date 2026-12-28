@@ -59,8 +59,8 @@ internal/
     app.go          显示器同步、刷新、初始舞台、游离/逃逸窗口处理
     events.go       WinEvent 处理、前台跟随、点击壁纸、指针轮询、Win+Tab 打开概览
     switch.go       舞台切换、真实窗口交接、切换排队与卡片动作
+    motion.go       弹簧参数与窗口飞行的运动模型（有单元测试）
     flights.go      飞行层（每台显示器一个）与阴影交接
-    pacer.go        整屏动画按 DWM 合成节奏要帧
     drag.go         拖动窗口：跨显示器让位、拖进侧边栏、移动后的跟随
     carddrag.go     拖动卡片：侧边栏内排序、搬到另一台显示器的侧边栏、加入舞台
     overview.go     “所有窗口”概览（类 Mission Control）

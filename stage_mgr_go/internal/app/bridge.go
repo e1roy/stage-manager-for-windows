@@ -184,9 +184,9 @@ func (v *surface) wake() {
 // flush sets the signals the frame's redraws ask for. The loop stops as
 // it does so: MyGo stops it before the drawings run, in the same frame,
 // so that a drawing asking to be drawn again (an animation's next step)
-// starts it for the next frame. A loop that kept running would ask for
-// every frame the display has, as the flight layer, paced to DWM
-// (pacer), must not.
+// starts it for the next frame. A loop that kept running would ask for a
+// frame every refresh even when nothing in the window moves; MyGo paces
+// the frames it asks for to the display.
 func (v *surface) flush() {
 	v.now = v.c.Now()
 	for len(v.later) > 0 {

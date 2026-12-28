@@ -92,7 +92,7 @@ func (a *App) start(r *switchRequest) {
 	groups := a.groupsOf(d)
 	// The windows of a switch that was taken over are parked, and show on
 	// the flight layer on their way.
-	air := a.flights.airborne(d)
+	air := a.flights.airborne(d, time.Now())
 	var leaving []string
 	var departing, arriving []catalog.Window
 	for _, g := range groups {
@@ -149,20 +149,25 @@ func (a *App) start(r *switchRequest) {
 	// Stills taken as the pointer came to the strip are fresh enough, and
 	// the windows in the air have theirs; the rest make do with what they
 	// have rather than hold the flights still, unless they have no still.
+	// Those put away since are unpacked meanwhile.
 	var hs []winapi.HWND
+	wake := hwndsOf(arriving)
 	for _, w := range departing {
 		if _, aloft := air[w.HWND]; aloft {
+			wake = append(wake, w.HWND)
 			continue
 		}
 		if st := a.media.still(w.HWND); st == nil || len(air) == 0 && time.Since(st.at) > 2*time.Second {
 			hs = append(hs, w.HWND)
+		} else {
+			wake = append(wake, w.HWND)
 		}
 	}
 	sw.lap("sort")
 	sw.report("switch: starting")
 	// Each leaving window gets a fresh still to fly into its card with.
 	t0 := time.Now()
-	a.media.capture(hs, false, 150*time.Millisecond, func() {
+	a.media.prepare(hs, wake, false, 150*time.Millisecond, func() {
 		debugf("switch: captured %d in %v", len(hs), time.Since(t0))
 		if !a.live(d) {
 			// The display went, or Stage Manager is quitting, while the
@@ -218,6 +223,14 @@ func (a *App) start(r *switchRequest) {
 		a.flights.run(d, departing, arriving, from, followed, below, hole, h.takeOff, h.land, h.stop, h.done)
 		sw.lap("flights")
 	})
+}
+
+func hwndsOf(ws []catalog.Window) []winapi.HWND {
+	out := make([]winapi.HWND, len(ws))
+	for i, w := range ws {
+		out[i] = w.HWND
+	}
+	return out
 }
 
 func hwnds(ws []catalog.Window) []string {

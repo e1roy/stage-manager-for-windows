@@ -16,6 +16,7 @@ coverage.txt
 
 # Dependency directories
 vendor/
+other_repos/
 
 # Go workspace file
 go.work
@@ -39,3 +40,4 @@ Desktop.ini
 
 # Local agent notes
 .codebuddy/
+

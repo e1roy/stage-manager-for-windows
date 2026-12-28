@@ -28,6 +28,10 @@ const (
 	// panel that opens the overview shows, footerInset above the strip's
 	// bottom edge and as far below the cards.
 	footerInset = 14
+	// A card is no taller than maxCardHeight, and grows by cardHoverLift
+	// under the pointer: together, the most a still in it shows at.
+	maxCardHeight = 172
+	cardHoverLift = 1.045
 )
 
 // panel is the size of the panel that opens the overview, as the settings
@@ -80,7 +84,7 @@ type stripLayout struct {
 // the cards goes, as a share of the way down (settings.CardsAt).
 func layoutStrip(n int, width, height, scroll, gap float32, p panel, head, at float32, right bool) stripLayout {
 	pw := max(width-stripPadLeft-stripPadRight, 40)
-	ph := min(pw*0.66, 172)
+	ph := min(pw*0.66, maxCardHeight)
 	extent := ph + gap
 	// The highest a card may start, below the list, and the lowest it may
 	// end: above the panel's band.

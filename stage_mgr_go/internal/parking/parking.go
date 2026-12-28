@@ -39,12 +39,15 @@ const (
 	// picture it already had.
 	moveFlags = winapi.SwpNoRedraw | winapi.SwpNoSize | winapi.SwpNoZOrder | winapi.SwpNoActivate |
 		winapi.SwpNoOwnerZOrder | winapi.SwpAsyncWindowPos
-	// A window coming home also works out its frame again. One that did so
+	// A window coming home whose frame changed while it waited (reframed)
+	// also works it out again. One that did so
 	// while it waited, as Edge and other Chromium apps do now and then, found
 	// no display there, and Chromium then makes the whole window its client
 	// area: back on the desktop DWM sees a window without a frame and gives it
 	// neither rounded corners nor a shadow, until it is resized. Asked here,
-	// the app works it out for where the window is going.
+	// the app works it out for where the window is going. Not asked of the
+	// others: an app may lay out and paint its whole window anew for it,
+	// which shows as a flash as it lands.
 	homeFlags = moveFlags | winapi.SwpFrameChanged
 	// settle is how long a window just parked or lifted is left alone by
 	// CollectEscaped: the move is sent off without waiting, and the app
@@ -61,6 +64,12 @@ type parked struct {
 	Spot  winapi.Point // where it waits
 	Owner winapi.HWND  // the window it went with, for a dialog
 	At    time.Time
+	Frame winapi.Point // the room its frame took on the desktop (winapi.FrameSize)
+}
+
+// reframed reports whether the frame of h changed since it was parked.
+func (p parked) reframed(h winapi.HWND) bool {
+	return !winapi.IsIconic(h) && winapi.FrameSize(h) != p.Frame
 }
 
 // Service parks and unparks windows. Use it from one goroutine.
@@ -175,8 +184,9 @@ func (s *Service) unpark(h winapi.HWND) bool {
 	}
 	homes := s.homes(h)
 	for w, p := range homes {
+		reframe := s.parked[w].reframed(w)
 		delete(s.parked, w)
-		s.sendHome(w, p)
+		s.sendHome(w, p, reframe)
 	}
 	// A dialog opened while its owner was parked was placed next to the
 	// parked window: bring it along by the same distance.
@@ -184,7 +194,7 @@ func (s *Service) unpark(h winapi.HWND) bool {
 	dx, dy := home.X-root.Spot.X, home.Y-root.Spot.Y
 	for _, o := range catalog.OwnedWindows(h) {
 		if r := winapi.WindowRect(o); winapi.MostlyOffscreen(r) {
-			s.sendHome(o, reachable(r.Offset(dx, dy)))
+			s.sendHome(o, reachable(r.Offset(dx, dy)), true)
 		}
 	}
 	return true
@@ -234,10 +244,10 @@ func reachable(r winapi.Rect) winapi.Point {
 }
 
 // sendHome moves a window back onto the desktop and follows it until it
-// gets there (Chase).
-func (s *Service) sendHome(h winapi.HWND, p winapi.Point) {
-	s.logf("home %x %q from %v to %v", h, winapi.Title(h), at(h), p)
-	if !place(h, p) {
+// gets there (Chase). With reframe, the window works out its frame again.
+func (s *Service) sendHome(h winapi.HWND, p winapi.Point, reframe bool) {
+	s.logf("home %x %q from %v to %v reframe=%v", h, winapi.Title(h), at(h), p, reframe)
+	if !place(h, p, reframe) {
 		s.logf("home %x %q: the move was refused, Chase sends it again", h, winapi.Title(h))
 	}
 	s.homing[h] = homing{to: p, at: time.Now()}
@@ -257,7 +267,7 @@ func (s *Service) Chase() {
 		case now.Sub(g.at) < chaseAfter:
 		case g.tries < chaseTries:
 			s.logf("chase %x %q at %v, not home at %v yet", h, winapi.Title(h), at(h), g.to)
-			place(h, g.to)
+			place(h, g.to, true)
 			g.at, g.tries = now, g.tries+1
 			s.homing[h] = g
 		default:
@@ -290,7 +300,7 @@ func (s *Service) Settle(d time.Duration) {
 		if !resent && el >= d/2 {
 			resent = true
 			for h, g := range s.homing {
-				place(h, g.to)
+				place(h, g.to, true)
 			}
 		}
 		// Short against the time apps take to move a window, so that
@@ -323,16 +333,16 @@ func arrived(h winapi.HWND, p winapi.Point) bool {
 // fit moves a window as little as it takes onto the nearest display.
 func fit(h winapi.HWND) {
 	r := winapi.FitOnScreen(at(h))
-	place(h, winapi.Point{X: r.Left, Y: r.Top})
+	place(h, winapi.Point{X: r.Left, Y: r.Top}, true)
 }
 
 // place moves a window home to p, or a minimized one to come back there,
 // and reports whether Windows took the move.
-func place(h winapi.HWND, p winapi.Point) bool {
+func place(h winapi.HWND, p winapi.Point, reframe bool) bool {
 	if winapi.IsIconic(h) {
 		return winapi.MoveRestored(h, p)
 	}
-	return land(h, p)
+	return land(h, p, reframe)
 }
 
 // raising counts the calls to raise: the last one asked for is the order
@@ -429,8 +439,8 @@ func (s *Service) Lift(h winapi.HWND) {
 		if s.lifted[w] {
 			continue
 		}
-		land(w, to)
 		p := s.parked[w]
+		land(w, to, p.reframed(w))
 		p.At = time.Now()
 		s.parked[w] = p
 		s.lifted[w] = true
@@ -466,7 +476,7 @@ func (s *Service) RestoreAll() {
 	}
 	for h, p := range to {
 		if winapi.IsWindow(h) {
-			s.sendHome(h, p)
+			s.sendHome(h, p, true)
 			winapi.Redraw(h)
 		}
 	}
@@ -578,7 +588,7 @@ func (s *Service) Recover() {
 	}
 	for _, e := range entries {
 		if h, p, ok := journalHome(e); ok {
-			s.sendHome(h, p)
+			s.sendHome(h, p, true)
 			winapi.Redraw(h)
 		}
 	}
@@ -598,7 +608,7 @@ func Rescue(dir string) int {
 	n := 0
 	for _, e := range entries {
 		if h, p, ok := journalHome(e); ok {
-			place(h, p)
+			place(h, p, true)
 			winapi.Redraw(h)
 			n++
 		}
@@ -675,10 +685,11 @@ func (s *Service) parkOne(h, owner winapi.HWND, place func(r winapi.Rect) (home 
 		return false
 	}
 	home, spot := place(r)
+	frame := winapi.FrameSize(h)
 	if !move(h, spot) {
 		return false
 	}
-	s.parked[h] = parked{Home: home, Spot: spot, Owner: owner, At: time.Now()}
+	s.parked[h] = parked{Home: home, Spot: spot, Owner: owner, At: time.Now(), Frame: frame}
 	s.logf("park %x %q from %v home %v spot %v owner %x", h, winapi.Title(h), r, home, spot, owner)
 	return true
 }
@@ -715,8 +726,12 @@ func move(h winapi.HWND, p winapi.Point) bool {
 	return winapi.SetWindowPos(h, 0, p.X, p.Y, 0, 0, moveFlags)
 }
 
-// land is move for a window coming back onto the desktop (homeFlags).
-func land(h winapi.HWND, p winapi.Point) bool {
+// land is move for a window coming back onto the desktop, which with reframe
+// works out its frame again (homeFlags).
+func land(h winapi.HWND, p winapi.Point, reframe bool) bool {
+	if !reframe {
+		return move(h, p)
+	}
 	return winapi.SetWindowPos(h, 0, p.X, p.Y, 0, 0, homeFlags)
 }
 

@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
 )
@@ -53,13 +54,15 @@ func TestTripRefusesWhatItsCourseDoesNot(t *testing.T) {
 }
 
 func TestTripProgressFollowsItsPhase(t *testing.T) {
-	tr := &trip{phase: tripHolding, span: 1}
-	if p := tr.progress(tr.start.Add(5)); p != 0 {
+	now := time.Now()
+	waits, turned := &flight{}, &flight{turned: true}
+	tr := &trip{phase: tripHolding, span: 10, turned: now}
+	if p := tr.progress(waits, now.Add(5)); p != 0 {
 		t.Fatalf("holding, it is at %v, want 0", p)
 	}
-	tr.phase, tr.stoppedAt = tripStopped, 0.4
-	if p := tr.progress(tr.start.Add(5)); p != 0.4 {
-		t.Fatalf("stopped, it is at %v, want where it stopped", p)
+	// Flights turned back mid-way are on the move before take-off.
+	if p := tr.progress(turned, now.Add(5)); p != 0.5 {
+		t.Fatalf("turned back, it is at %v, want 0.5", p)
 	}
 	if tripPending.flown() || tripHolding.flown() || !tripStopped.flown() || !tripDone.flown() {
 		t.Fatal("flown: from take-off on")

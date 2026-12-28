@@ -241,7 +241,7 @@ func newCornerHint(a *App) *cornerHint {
 	h.win = mygo.NewFlyout(mygo.FlyoutOptions{Tray: a.tray, Hidden: true, Width: int(a.cornerWidth()), Height: hotCorner, Content: ui.View(h.view)})
 	h.hwnd = winapi.HWND(h.win.NativeHandle())
 	h.win.OnClose(func(e *mygo.CloseEvent) {
-		if !a.quitting {
+		if !e.Quitting {
 			e.PreventDefault()
 		}
 	})
@@ -461,7 +461,7 @@ func (h *cornerHint) draw(w, ht float32) {
 		v.after(h.peek.Sub(now))
 	}
 	down := v.to("down", b2f(pressed), panelPress)
-	press := v.to("press", 1-0.08*b2f(pressed), ui.Snappy)
+	press := v.to("press", 1-0.08*b2f(pressed), precise(springFeedback, 0.0005))
 	lit := max(down, flash)
 	scale := press * (1 + 0.04*flash)
 	tileBg, mark := style.RGBA(255, 255, 255, 0.08), style.RGB(255, 255, 255)

@@ -899,7 +899,7 @@ func (sw *settingsWindow) stripPane(f form, tr *i18n.Strings) {
 			deg := ui.AnimateTo(func() float32 {
 				rest, _ := cardTilts(tilt.Get())
 				return rest
-			}, ui.Snappy)
+			}, cardTurn)
 			var preview ui.Element
 			preview = ui.Box().Style(style.Width(40), style.Height(30), style.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
 				rx, rh := turnedCard(r.W, r.H, deg.Peek(), 120)
@@ -1093,6 +1093,7 @@ func (sw *settingsWindow) stagePane(f form, tr *i18n.Strings) {
 			times := func(v float64) string { return fmt.Sprintf("%.1f×", v) }
 			f.slider(&sw.s.FlightSpeed, settings.MinFlightSpeed, settings.MaxFlightSpeed, 0, def.FlightSpeed, times, sw.apply)
 		})
+		f.row(tr.ArcFlights, tr.ArcFlightsDesc, func() { f.toggle(&sw.s.ArcFlights, tr.ArcFlights) })
 		f.row(tr.Quality, tr.QualityDesc, func() {
 			segmented(quality, func(q int) {
 				sw.s.Quality = qualities[q]
@@ -1267,7 +1268,7 @@ func (sw *settingsWindow) aboutPane(f form, tr *i18n.Strings) {
 		}
 		ui.Text(tr.AppName).Style(style.FontSize(20), style.FontWeight(style.Bold))
 		ui.Text(tr.Tagline).Style(muted, style.TextAlign(style.Center))
-		ui.Text(fmt.Sprintf(tr.Version, mygo.App.Version())).Style(small, muted, style.Margin(6, 0, 0, 0))
+		ui.Textf(tr.Version, mygo.App.Version()).Style(small, muted, style.Margin(6, 0, 0, 0))
 		// The version released last, as the last check found it: with a
 		// red dot and the way to it when it is newer than the one running,
 		// and with a way to ask again now rather than at the next check.
@@ -1280,13 +1281,13 @@ func (sw *settingsWindow) aboutPane(f form, tr *i18n.Strings) {
 			ui.Row().Style(style.Align(style.Center), style.Gap(6)).Children(func() {
 				if k.newer.Version != "" {
 					ui.Box().Style(style.Width(8), style.Height(8), style.Radius(4), style.Background(uiDotColor))
-					ui.Text(fmt.Sprintf(tr.LatestVersion, k.newer.Version)).Style(small)
+					ui.Textf(tr.LatestVersion, k.newer.Version).Style(small)
 					ui.Link(tr.Download, k.newer.URL).Style(small, style.Margin(0, 0, 0, 4))
 				} else if k.unknown {
 					ui.Text(tr.UpdateUnknown).Style(small, muted)
 					ui.Link(tr.SeeReleases, update.ReleasesURL).Style(small)
 				} else if k.published != "" {
-					ui.Text(fmt.Sprintf(tr.LatestVersion, k.published)).Style(small, muted)
+					ui.Textf(tr.LatestVersion, k.published).Style(small, muted)
 				}
 				// A check on its way is not asked for twice: the button
 				// greys out until it comes back.

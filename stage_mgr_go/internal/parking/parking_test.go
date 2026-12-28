@@ -200,3 +200,25 @@ func hiddenWindow(t *testing.T) winapi.HWND {
 func destroyWindow(h winapi.HWND) {
 	syscall.NewLazyDLL("user32.dll").NewProc("DestroyWindow").Call(uintptr(h))
 }
+
+// TestReframed: only a window whose frame changed while it was parked is
+// asked to work it out again, as Chromium's that lost it; asked of every
+// window, some flash as they land.
+func TestReframed(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	h := hiddenWindow(t)
+	defer destroyWindow(h)
+	p := parked{Frame: winapi.FrameSize(h)}
+	if p.reframed(h) {
+		t.Error("a window left as it was counts as changed")
+	}
+	// Now with a border the app did not have as it was parked.
+	const gwlStyle, wsPopupBorder = -16, 0x80800000
+	style := gwlStyle
+	syscall.NewLazyDLL("user32.dll").NewProc("SetWindowLongPtrW").Call(uintptr(h), uintptr(style), wsPopupBorder)
+	winapi.SetWindowPos(h, 0, 0, 0, 0, 0, winapi.SwpNoMove|winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate|winapi.SwpFrameChanged)
+	if !p.reframed(h) {
+		t.Error("a frame that changed went unseen")
+	}
+}

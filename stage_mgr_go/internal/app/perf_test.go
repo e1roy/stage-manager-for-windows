@@ -304,7 +304,7 @@ func BenchmarkOverviewOpen(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		reset()
-		o.v.redraw() // as the pacer does each frame
+		o.v.redraw() // as the next frame does
 		tt.Frame()
 	}
 	b.StopTimer()
@@ -337,7 +337,7 @@ func BenchmarkFlights(b *testing.B) {
 		if l.trip.phase != tripFlying {
 			l.trip = &trip{phase: tripFlying, span: span}
 		}
-		l.v.redraw() // as the pacer does each frame
+		l.v.redraw() // as the next frame does
 		tt.Frame()
 	}
 	b.StopTimer()

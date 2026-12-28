@@ -109,7 +109,7 @@ func newStrip(a *App, d *display) *strip {
 	s.hwnd = winapi.HWND(s.win.NativeHandle())
 	s.win.OnClose(func(e *mygo.CloseEvent) {
 		// Escape closes flyouts; the strip stays.
-		if !a.quitting {
+		if !e.Quitting {
 			e.PreventDefault()
 		}
 	})

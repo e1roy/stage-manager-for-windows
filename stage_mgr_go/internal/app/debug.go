@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/e1roy/stage_manager_for_windows/internal/catalog"
 	"github.com/e1roy/stage_manager_for_windows/internal/parking"
 	"github.com/egoist/mygo"
 )
@@ -156,6 +158,134 @@ func (f *frameStats) burst(what string) {
 }
 
 const burstEnd = 200 * time.Millisecond
+
+// tripLog follows, in debug runs, each window of a switch's flights as the
+// layer drew it: when it was taken over in the air, set off, arrived and
+// landed, and whether it moved while the trip held for take-off. Its times
+// count from the moment the trip was made, the take-over's if there was one.
+// A nil tripLog, as in any other run, follows nothing.
+type tripLog struct {
+	id      int
+	t       *trip
+	off     time.Time // take-off
+	windows []windowLog
+}
+
+type windowLog struct {
+	name    string
+	turned  bool
+	at      pose // where it was drawn last, at first where it starts
+	from    pose
+	last    time.Time // the frame it was drawn last in
+	moved   time.Time // the last frame that drew it elsewhere than the one before
+	left    time.Time // the first frame that drew it on its way
+	arrived time.Time // the first that drew it where it goes
+	// Up to take-off: how many frames drew it, in how many it had moved,
+	// and how far it had come, in pixels.
+	held, heldMoved int
+	heldPx          float64
+	// pause is the longest it stood still in the air.
+	pause time.Duration
+}
+
+// trips counts the trips logged, to tell their lines apart.
+var trips int
+
+func newTripLog(t *trip, list []flight, ws []catalog.Window) *tripLog {
+	trips++
+	tl := &tripLog{id: trips, t: t, windows: make([]windowLog, len(list))}
+	air := 0
+	for i := range list {
+		fl := &list[i]
+		w := windowLog{name: fmt.Sprintf("%x", fl.hwnd), turned: fl.turned, at: fl.from, from: fl.from}
+		for _, x := range ws {
+			if x.HWND == fl.hwnd {
+				w.name += " " + filepath.Base(x.Exe)
+			}
+		}
+		if fl.turned {
+			air++
+			w.moved = t.turned
+		}
+		tl.windows[i] = w
+	}
+	debugf("flight #%d: made at %s, %d of %d windows taken over in the air, holds %v",
+		tl.id, t.turned.Format("15:04:05.000"), air, len(list), t.hold)
+	return tl
+}
+
+// drew notes that the frame at now drew window i at at, p of the way
+// through its time.
+func (tl *tripLog) drew(i int, at pose, p float64, now time.Time) {
+	if tl == nil {
+		return
+	}
+	w := &tl.windows[i]
+	if now.Equal(w.last) {
+		return // another pass of the same frame
+	}
+	w.last = now
+	moved := at != w.at
+	w.at = at
+	if tl.off.IsZero() {
+		w.held++
+		if moved {
+			w.heldMoved++
+		}
+		w.heldPx = math.Hypot(at.x-w.from.x, at.y-w.from.y)
+	}
+	if p > 0 && w.left.IsZero() {
+		w.left = now
+		if w.moved.IsZero() {
+			w.moved = now
+		}
+	}
+	if !w.moved.IsZero() && w.arrived.IsZero() {
+		w.pause = max(w.pause, now.Sub(w.moved))
+	}
+	if moved {
+		w.moved = now
+	}
+	if p >= 1 && w.arrived.IsZero() {
+		w.arrived = now
+	}
+}
+
+func (tl *tripLog) takeOff(now time.Time) {
+	if tl == nil {
+		return
+	}
+	tl.off = now
+	debugf("flight #%d: take-off %s", tl.id, tl.since(now))
+}
+
+// since is at as the log tells it: from the moment the trip was made.
+func (tl *tripLog) since(at time.Time) string {
+	if at.IsZero() {
+		return "never"
+	}
+	return fmt.Sprintf("%+dms", at.Sub(tl.t.turned).Milliseconds())
+}
+
+// end logs every window as the trip ends at now, landed or taken over.
+func (tl *tripLog) end(how string, now time.Time) {
+	if tl == nil {
+		return
+	}
+	for i := range tl.windows {
+		debugf("%s, %s %s", tl.line(i), how, tl.since(now))
+	}
+}
+
+func (tl *tripLog) line(i int) string {
+	w := &tl.windows[i]
+	kind := "GROUND"
+	if w.turned {
+		kind = "AIR   "
+	}
+	return fmt.Sprintf("flight #%d: %s %s: left %s, before take-off moved in %d of %d frames (%.0fpx), longest pause %dms, arrived %s",
+		tl.id, kind, w.name, tl.since(w.left), w.heldMoved, w.held, w.heldPx, w.pause.Milliseconds(), tl.since(w.arrived))
+}
 
 // stopwatch times the steps of a task on the main thread, in debug runs,
 // and logs them should the whole take long enough to cost a frame.

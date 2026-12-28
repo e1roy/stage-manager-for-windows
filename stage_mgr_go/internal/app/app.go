@@ -275,6 +275,7 @@ type Options struct {
 
 // Start sets Stage Manager up. Call it once the app is ready, on the main thread.
 func Start(o Options) *App {
+	tameHeap()
 	a := &App{
 		store:      settings.NewStore(o.DataDir),
 		cat:        catalog.New(),
@@ -453,6 +454,7 @@ func (a *App) syncDisplays() {
 				if o.phase != ovHidden {
 					o.abort()
 				}
+				o.idle.stop()
 				o.win.Destroy()
 				d.ov = nil
 			}
@@ -713,6 +715,7 @@ func (a *App) refresh() {
 		}
 	}
 	a.media.forget(alive)
+	a.media.rest(now)
 	a.rescueLost(now)
 	var want []winapi.HWND
 	if a.drag != nil && !winapi.IsWindow(a.drag.h) {

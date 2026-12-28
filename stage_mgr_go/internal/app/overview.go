@@ -153,6 +153,7 @@ type ovTile struct {
 	slot     pose // where it shows spread out
 	// The move it is on.
 	from, to     pose
+	vel          pose // how fast it went at from, a second
 	fromOp, toOp float32
 	fromSh, toSh shade
 	home         bool // it closes onto the desktop rather than into a card
@@ -161,9 +162,10 @@ type ovTile struct {
 	closing bool
 }
 
-// at is where t shows e of the way, eased, how opaque and with what shadow.
-func (t *ovTile) at(e float64) (pose, float32, shade) {
-	return lerpPose(t.from, t.to, e), t.fromOp + (t.toOp-t.fromOp)*float32(e), lerpShade(t.fromSh, t.toSh, float32(e))
+// at is where t shows as far as g is, e of the way eased, how opaque and
+// with what shadow.
+func (t *ovTile) at(g glide, e float64) (pose, float32, shade) {
+	return g.pose(t.from, t.vel, t.to), t.fromOp + (t.toOp-t.fromOp)*float32(e), lerpShade(t.fromSh, t.toSh, float32(e))
 }
 
 // overview spreads out every window of one display at once, side by side
@@ -188,6 +190,7 @@ type overview struct {
 	tiles  []ovTile // front first; drawn the other way round
 	phase  overviewPhase
 	start  time.Time // when the move began: its first frame, zero until drawn
+	turned bool      // it closes from mid-way through opening, at the speed it had
 	// spread is how far it is out, from 0 as it opens to 1 spread out: how
 	// dark the desktop is and how much the icons show.
 	spreadFrom, spreadTo float32
@@ -196,7 +199,7 @@ type overview struct {
 	focus                winapi.HWND // the window activated as it closes
 	gen                  int         // counts its courses, for timers to tell theirs
 	frames               frameStats  // as it opens or closes, for the debug log
-	pace                 pacer       // its frames as it opens or closes
+	idle                 *idleWindow // gives its buffers back while it is hidden
 }
 
 func newOverview(a *App) *overview {
@@ -208,7 +211,7 @@ func newOverview(a *App) *overview {
 	o.win = mygo.NewFlyout(mygo.FlyoutOptions{Tray: a.tray, Hidden: true, Focusable: true, Width: 400, Height: 400, Content: ui.View(o.view)})
 	o.hwnd = winapi.HWND(o.win.NativeHandle())
 	o.win.OnClose(func(e *mygo.CloseEvent) {
-		if a.quitting {
+		if e.Quitting {
 			return
 		}
 		e.PreventDefault()
@@ -223,6 +226,8 @@ func newOverview(a *App) *overview {
 		})
 	})
 	winapi.SetTransitionsDisabled(o.hwnd, true)
+	o.idle = &idleWindow{name: "overview", win: o.win, hwnd: o.hwnd, v: o.v,
+		hidden: func() bool { return (o.phase == ovHidden || o.phase == ovShooting) && !a.quitting }}
 	return o
 }
 
@@ -364,16 +369,19 @@ func (a *App) openOverviewOn(d *display) {
 	o.d, o.groups, o.tiles = d, groups, nil
 	// The windows on the desktop fly out from where they are: they get
 	// fresh stills, at the size they show.
-	var shoot []winapi.HWND
+	// The others' may have to be unpacked.
+	var shoot, wake []winapi.HWND
 	for _, w := range ws {
 		a.media.icon(w)
 		st := a.media.still(w.HWND)
 		if !a.hidden(w) && (st == nil || time.Since(st.at) > time.Second) {
 			shoot = append(shoot, w.HWND)
+		} else {
+			wake = append(wake, w.HWND)
 		}
 	}
 	gen := o.gen
-	a.media.capture(shoot, true, 250*time.Millisecond, func() {
+	a.media.prepare(shoot, wake, true, 250*time.Millisecond, func() {
 		if o.gen == gen && o.d == d {
 			o.begin(ws)
 		}
@@ -466,7 +474,9 @@ func (o *overview) begin(ws []catalog.Window) {
 		t.slot = o.screen(slots[i])
 		t.from, t.fromOp, t.fromSh = t.origin, t.originOp, t.originSh
 		t.to, t.toOp, t.toSh = t.slot, 1, overviewShade
+		t.vel = launch(t.from, t.to, overviewTime)
 	}
+	o.turned = false
 	o.to(ovShowing)
 	o.start = time.Time{}
 	o.spreadFrom, o.spreadTo, o.badges = 0, 1, nil
@@ -476,6 +486,7 @@ func (o *overview) begin(ws []catalog.Window) {
 	}
 	// Placed again once shown: moving onto a display of another scale,
 	// the window is resized for it.
+	o.idle.stop()
 	place()
 	o.win.Show()
 	place()
@@ -511,15 +522,15 @@ func (o *overview) takeOff() {
 	o.v.redraw()
 }
 
-// eased is how far, eased, the overview is through its move at now.
-func (o *overview) eased(now time.Time) float64 {
+// glide is how far the overview is through its move at now.
+func (o *overview) glide(now time.Time) glide {
 	switch {
 	case o.phase == ovOpen || o.phase == ovLanding || o.phase == ovLanded:
-		return 1
+		return glideAt(1, overviewTime)
 	case !o.phase.opened() || o.start.IsZero():
-		return 0
+		return glideAt(0, overviewTime)
 	}
-	return flightEase(min(float64(now.Sub(o.start))/float64(overviewTime), 1))
+	return glideAt(float64(now.Sub(o.start))/float64(overviewTime), overviewTime)
 }
 
 func (o *overview) spread(e float64) float32 {
@@ -541,12 +552,22 @@ func (o *overview) close(pick *ovTile) {
 		return
 	}
 	now := time.Now()
-	e := o.eased(now)
+	g := o.glide(now)
+	e := g.eased(!o.turned)
 	for i := range o.tiles {
 		t := &o.tiles[i]
-		t.from, t.fromOp, t.fromSh = t.at(e)
+		vel := g.velocity(t.from, t.vel, t.to)
+		t.from, t.fromOp, t.fromSh = t.at(g, e)
+		t.vel = vel
 	}
 	o.spreadFrom, o.spreadTo = o.spread(e), 0
+	// Closed as it still opens, its windows turn where they are, without a
+	// stop: the way back begins now rather than with its first frame.
+	start := time.Time{}
+	if o.phase == ovOpening && !o.start.IsZero() {
+		start = now
+	}
+	o.turned = !start.IsZero()
 	o.focus = 0
 	var left []string
 	if pick != nil {
@@ -603,7 +624,7 @@ func (o *overview) close(pick *ovTile) {
 		t := &o.tiles[i]
 		if t.closing {
 			// Gone: it stays out of sight where it was.
-			t.to, t.toOp, t.toSh = t.from, 0, t.fromSh
+			t.to, t.toOp, t.toSh = coast(t.from, t.vel, overviewTime), 0, t.fromSh
 			continue
 		}
 		t.toOp = 1
@@ -623,9 +644,15 @@ func (o *overview) close(pick *ovTile) {
 		}
 		t.to, t.toSh = p, cardShade(float32(p.h/o.scale))
 	}
+	if !o.turned {
+		for i := range o.tiles {
+			t := &o.tiles[i]
+			t.vel = launch(t.from, t.to, overviewTime)
+		}
+	}
 	o.badges = a.flights.landingIcons(d)
 	o.to(ovClosing)
-	o.start = time.Time{}
+	o.start = start
 	o.gen++
 	o.v.redraw()
 	gen := o.gen
@@ -695,6 +722,7 @@ func (o *overview) land() {
 		after(50*time.Millisecond, func() {
 			if o.phase == ovHidden {
 				o.win.Hide()
+				o.idle.hid()
 			}
 		})
 		a.overviewDone(d)
@@ -718,6 +746,7 @@ func (o *overview) abort() {
 			winapi.Activate(o.prev)
 		}
 		o.win.Hide()
+		o.idle.hid()
 		a.overviewDone(d)
 		return
 	}
@@ -799,13 +828,13 @@ func (o *overview) draw(w, h float32) {
 			o.start = now
 		}
 		if now.Sub(o.start) < overviewTime {
-			o.pace.frame(v.redraw)
+			v.redraw()
 		} else if o.phase == ovOpening {
 			o.frames.report(fmt.Sprintf("overview %s opens, %d windows", o.d.mon.Device, len(o.tiles)))
 			o.to(ovOpen)
 			for i := range o.tiles {
 				t := &o.tiles[i]
-				t.from, t.fromOp, t.fromSh = t.to, t.toOp, t.toSh
+				t.from, t.vel, t.fromOp, t.fromSh = t.to, pose{}, t.toOp, t.toSh
 			}
 			o.spreadFrom = o.spreadTo
 		} else {
@@ -814,7 +843,8 @@ func (o *overview) draw(w, h float32) {
 			post(o.land)
 		}
 	}
-	e := o.eased(now)
+	g := o.glide(now)
+	e := g.eased(!o.turned)
 	spread := o.spread(e)
 	live := o.phase.live()
 	ui.Box().Style(pos(0, 0, w, h), style.Background(style.RGBA(0, 0, 0, overviewDim*spread)))
@@ -831,10 +861,10 @@ func (o *overview) draw(w, h float32) {
 			picked = i
 			continue
 		}
-		o.drawTile(&o.tiles[i], e, spread, live)
+		o.drawTile(&o.tiles[i], g, spread, live)
 	}
 	if picked >= 0 {
-		o.drawTile(&o.tiles[picked], e, spread, live)
+		o.drawTile(&o.tiles[picked], g, spread, live)
 	}
 	if o.phase.closing() {
 		// The cards' icons come in over the second half, to be in place as
@@ -847,13 +877,13 @@ func (o *overview) draw(w, h float32) {
 	}
 }
 
-// drawTile draws a window of the overview e of the way through its move,
+// drawTile draws a window of the overview as far as g is through its move,
 // spread out as far as spread says; live, it takes the pointer.
-func (o *overview) drawTile(t *ovTile, e float64, spread float32, live bool) {
+func (o *overview) drawTile(t *ovTile, g glide, spread float32, live bool) {
 	v := o.v
 	part := func(p string) ovPart { return ovPart{t.w.HWND, p} }
 	key := part("")
-	at, op, sh := t.at(e)
+	at, op, sh := t.at(g, g.eased(!o.turned))
 	x, y, w, h := o.local(at)
 	live = live && !t.closing
 	// Its close button is the window's too.
@@ -863,7 +893,7 @@ func (o *overview) drawTile(t *ovTile, e float64, spread float32, live bool) {
 		ring, lift = 1, 1.025
 	}
 	ring = v.to(part("ring"), ring, fadeQuick)
-	lift = v.to(part("lift"), lift, ui.Snappy)
+	lift = v.to(part("lift"), lift, precise(springFollow, 0.0005))
 	// A window asked to close shrinks a little as it fades away.
 	gone := v.to(part("gone"), b2f(t.closing), fadeQuick)
 	op *= 1 - gone
@@ -956,7 +986,7 @@ func (o *overview) closeButton(t *ovTile, x, y, w, h, lift, op float32) {
 	}
 	pressed := v.pressed(key)
 	hot := v.to(ovPart{t.w.HWND, "close.hot"}, b2f(v.hovered(key)), fadeQuick)
-	press := v.to(ovPart{t.w.HWND, "close.press"}, 1-0.12*b2f(pressed), ui.Snappy)
+	press := v.to(ovPart{t.w.HWND, "close.press"}, 1-0.12*b2f(pressed), precise(springFeedback, 0.0005))
 	bg := closeRest.Mix(closeRed, hot).Mix(style.RGB(0, 0, 0), 0.12*b2f(pressed))
 	// An X of two bars crossed at the middle. Children are placed in the
 	// padding box, inside any border, so they center in what it leaves.

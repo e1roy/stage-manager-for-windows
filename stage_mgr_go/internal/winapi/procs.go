@@ -82,7 +82,6 @@ var (
 
 	procDwmGetWindowAttribute = dwmapi.NewProc("DwmGetWindowAttribute")
 	procDwmSetWindowAttribute = dwmapi.NewProc("DwmSetWindowAttribute")
-	procDwmFlush              = dwmapi.NewProc("DwmFlush")
 
 	procSHAppBarMessage = shell32.NewProc("SHAppBarMessage")
 

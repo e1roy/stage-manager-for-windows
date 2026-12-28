@@ -68,6 +68,7 @@ stage_mgr_go/
       hooks.go        WinEvent 事件常量与 HookWinEvents
       keyboard.go     Win+Tab 低级键盘钩子（独立线程，只 post 回主线程；回调会被自己注入的按键重入，状态只用原子变量、不加锁，有单测）
       minbutton.go    最小化按钮的低级鼠标钩子（独立线程，按下时用 WM_NCHITTEST 问是不是 HTMINBUTTON，是台前窗口就吞掉这次点击、只 post 回主线程）；也截任务栏上台前窗口的按钮（`SetTaskbarTargets`，按钮位置由 `app/peek.go: aimTaskbar` 用 UI Automation 提前列出）
+      pane.go         `NewPane`：不画任何东西、没有重定向位图也没有 D3D 的穿透窗口，只给 DWM 缩略图当宿主（飞行层下面放应用自绘阴影的 `uhwnd`），多大都不占显存（有单测）
       capture.go      PrintWindow 静帧、`CaptureScreen`（读 DWM 合成后的屏幕，舞台窗口列表取色用）；thumbnail.go 是 DWM 缩略图（自绘阴影、peek）
       taskbar.go      任务栏按钮（peek 用）；taskbarcorner.go 是 WindowsBuild / TaskbarCornerFree / IsTaskbar
       process.go（含打包应用的 AppUserModelID：PackageAppID / WindowAppID，取 UWP 图标用）/ version.go / locale.go；proxy.go 读注册表里的系统代理（SystemProxy）
@@ -83,13 +84,15 @@ stage_mgr_go/
       drag.go         拖动窗口：拖到另一台显示器时那边的舞台让位、松手、拖进侧边栏、Win+Shift+方向键后的跟随
       carddrag.go     拖动卡片：松手去向（aim：回原位/侧边栏内排序/加入舞台/搬到另一台显示器的侧边栏）、让位布局、moveSet/reorder
       switch.go       舞台切换、真实窗口交接（handover）、切换排队/打断、卡片动作（action/request）
+      motion.go       弹簧参数（ω/ζ）与窗口飞行的运动模型 `glide`：打断时继承位置和速度（有单测）；新动画从这里取弹簧，不要就地写参数
       flights.go      每台显示器一层的飞行层：静帧在卡片和舞台间飞行、阴影交接
       bridge.go       MyGo 1.0 过渡层 `surface`：自绘窗口（侧边栏、触发角、概览、飞行层）分成若干“区”（`region`），各区从普通状态重画（`redrawRegion`，侧边栏的面板和舞台窗口列表用 `strip.redrawFront`；整体 `redraw` 先跑布局 `prepare` 再重画所有区，`prepare` 报告布局有没有变）；根元素接住指针、按各区登记的 `target` 分发（拖动走 `drag`/`release(canceled)` 回调）；测试里只在手动改了状态后用 `frame(tt)`，只发输入用 `tt.Frame()`；按 key 的补间 `to` 是带速度的弹簧、遵守 ReduceMotion；区重画中要改的 `ui.Animated` 用 `aim`/`jumpTo`/`soon` 推到下一帧
-      pacer.go        按 DWM 合成节奏（DwmFlush）要帧，飞行层和概览用它代替 AnimationFrame，合成后调传入的 `redraw`
       strip.go        侧边栏窗口：摆放、AppBar、浮动显示/隐藏、点击穿透；收到 `TaskbarCreated`（Explorer 重启）后重新占位
       stripview.go    侧边栏界面：卡片、透视、悬停、拖动、右键菜单、悬停时右上角的关闭按钮（关掉整张卡片的窗口）、底部概览面板、上一个舞台的虚线框（`MarkPrevious`）、台前那张卡片的“幽灵”样式（`AllStages`：半透明加灰度、右下角绿色对钩，指针移上去或点击都左右震动一下；刚点卡片切过来的 `StagedBack` 秒内再点它则回到上一个舞台，`App.backTo`）
       layout.go       纯几何：卡片布局、窗口叠放、图标位置、右侧镜像（有单测）
       media.go        静帧（PrintWindow）与图标缓存、内存预算（Quality / LightFlights）
+      rest.go         飞行静帧的闲置压缩：`restAfter` 没用过的飞行图无损压缩（flate）后放掉原图，悬停、切换、打开概览前由 `media.prepare` 在 goroutine 里解压；收起后把内存还给系统；GC 余量 `gcPercent`（有单测）
+      idle.go         整屏窗口（飞行层、概览）隐藏 `idleAfter`（45s）后以 8×8 像素短暂显示、画两帧再隐藏，让 MyGo 把整屏大小的交换链缓冲换成小的（`idleWindow`：`hid`/`stop`/`shrink`）
       iconfit.go      裁掉图标四周透明边
       peek.go         任务栏缩略图 peek 时临时放回被停放的窗口
       lineup.go       舞台窗口列表：舞台有多个窗口时在侧边栏顶部列出它们的 DWM 实时缩略图（不用 PrintWindow），指针下的小框按 `lineupLift` 放大、缩略图同步；点击移到最前、悬停关闭、右键收进侧边栏；开关是 `StageList`
@@ -106,7 +109,7 @@ stage_mgr_go/
 ## 核心流程：一次舞台切换
 
 1. 触发：点卡片 → `stripview` 调 `a.request(actPick…)`；Alt+Tab/任务栏 → `events.onWinEvent` → `onForeground` → `settleForeground`；点壁纸 → `switchStage(d, nil, …)`。
-2. `switch.go: switchStage` 算出 departing / arriving 窗口。若舞台已被占着（`a.busy()`：`a.hold` 是 `holdSwitch` 或 `holdOverview`），新请求放进 `a.queued` 并 `flights.interrupt`，空中的窗口原地掉头，不等待。
+2. `switch.go: switchStage` 算出 departing / arriving 窗口。若舞台已被占着（`a.busy()`：`a.hold` 是 `holdSwitch` 或 `holdOverview`），新请求放进 `a.queued` 并 `flights.interrupt`，空中的窗口带着当前速度掉头，不等待。
 3. `media.capture` 在 goroutine 里给离场窗口拍静帧（带超时，卡死的应用不会拖住切换），完成后回主线程。
 4. 更新模型 `d.model.Switch` → `arrange` 重建 `d.sets` / `d.onStage` → `flights.run` 开始飞行。
 5. `handover` 的回调在飞行中交接真实窗口：`takeOff`（停放离场窗口、激活到场窗口）→ `land`（放回到场窗口）→ `stop`/`done`（收尾，`runQueued` 执行排队的切换）。
@@ -148,11 +151,13 @@ stage_mgr_go/
 - 2026-11-03 23:46 桌面停了约 66 秒，Explorer 因 `Windows.UI.Xaml.dll` 崩溃（0xc000027b）；日志里没有拍过外壳窗口，也没有证据表明是我们引起的。曾试过不给 explorer.exe 的窗口（文件资源管理器）拍静帧，但那样它们没有缩小/放大的飞行动画，得不偿失，已撤回。排查同类问题时注意：除了下面 Win+Tab 钩子锁死的那次，`hang-*.log` 里主线程都停在 `GetMessageW`（空闲，不是被我们的代码占住），看门狗报的“卡死”多半是桌面级的消息停滞，不是 Stage Manager 自己卡。
 - Win+Tab 钩子：回调里发 `SendInput` 时，Windows 会在同一线程上重入回调（用户很快松开 Tab 就会赶上）。以前持锁发送，重入时自己等自己，钩子线程和关闭流程都永久卡死。现在状态全用原子变量，`held` 在发送前置位，自己发的键用 `dwExtraInfo`（`maskTag`）标记并直接放行。别在钩子回调里加锁、等待或做任何会阻塞的事。
 - 以管理员权限运行的窗口，非管理员的 Stage Manager for Windows 可能无法移动或激活。
-- Edge 等 Chromium 窗口放回后变成方角、没有阴影：它停放期间自己重算了边框（`WM_NCCALCSIZE`），而 Chromium 找不到所在显示器时会把整个窗口都当成客户区，DWM 就当它没有边框。现在放回（`parking.go` 的 `land`/`homeFlags`）都带 `SWP_FRAMECHANGED`，让应用按落点重算。判断方法：`DWMWA_EXTENDED_FRAME_BOUNDS` 与 `GetWindowRect` 完全相等（正常窗口两侧和底部各有几像素看不见的缩放边框）。
+- Edge 等 Chromium 窗口放回后变成方角、没有阴影：它停放期间自己重算了边框（`WM_NCCALCSIZE`），而 Chromium 找不到所在显示器时会把整个窗口都当成客户区，DWM 就当它没有边框。现在放回（`parking.go` 的 `land`/`homeFlags`）在边框尺寸与停放前不同时（`parked.reframed`，比 `winapi.FrameSize`）带 `SWP_FRAMECHANGED`，让应用按落点重算；没变的窗口不带，免得应用白白重排重画（微信落地时边框闪不是它引起的，见“落地时窗口四周闪”一条）。补送、恢复等不知道原边框的路径仍一律带。判断方法：`DWMWA_EXTENDED_FRAME_BOUNDS` 与 `GetWindowRect` 完全相等（正常窗口两侧和底部各有几像素看不见的缩放边框）。
+- 落地时窗口四周闪一圈细框（浅色窗口如微信最明显）：Windows 11 给每个窗口画一圈描边（`#757575`、40% 不透明，200% 缩放下 2 像素，叠在窗口后面的背景上，激活与否相同），`PrintWindow` 的静帧里没有它，飞行画面又盖住了真的那圈。现在飞行画面自己画（`flights.go` 的 `frameLine`、`shade.line`，卡片处为 0、窗口处为 1），与真窗口重叠时让出最外一圈（`layer.draw` 的 `edge`）；宽度取 `winapi.FrameBorder`。**微信落地时的边框闪烁加了这圈描边后仍未解决**（用户确认，原因未找到，暂时搁置；`reframe` 已排除，下一步可录屏逐帧看阴影交接、早激活和 `landingDelay`）。概览（`overview.go`）还没有这样处理；系统设置里给窗口边框上了强调色时颜色对不上。
+- 飞行层、概览这类整屏窗口上，不要给会转动或移动的画面套圆角裁剪（`style.Overflow(style.Clip)` 加 `Radius`）：MyGo 的 GPU 渲染器每帧重做裁剪蒙版，5K 屏上每张约 100ms，一次切换从 50 帧掉到 5–15 帧。圆角直接给 `ui.Image` 的 `Radius`。`BenchmarkFlights` 只测 CPU 构建，看不出这种问题；改飞行画法后要看 `debug.log` 里 `flights:` 的帧数。
 - 拖动窗口时，飞行层不能压到被拖窗口下面：那样系统很少把飞行层的画面送上屏幕，约 700ms 只有 30–40 帧。现在飞行层留在最上层，每帧避开被拖窗口所在的区域（`flights.go` 的 `hole`），看起来像从它下面飞过。`STAGEMANAGER_DEBUG` 下每次飞行结束记一行 `flights: ...: N frames in ..., longest gap ...`，排查卡顿先看这一行。
 - 动画卡顿的排查（`STAGEMANAGER_DEBUG`，`start-stage-manager.bat` 还会打开 `MYGO_FRAME_STATS=1`）：
   - `flights:` / `strip ...:` / `flight layer ...:` / `overview ...:` 行给出帧数、最长间隔（及当时进度或状态）、最长构建时间；`main thread: X took T` 列出占住主线程超过 8ms 的任务；`... took T: a 1ms, b 2ms` 是切换准备阶段的分步计时；`mygo: frame ... took` 是 MyGo 单帧的构建/绘制/提交耗时。
-  - MyGo 对动画窗口不限帧率，整屏飞行层曾每秒画约 400 帧、把 GPU 占满。整屏动画一律用 `pacer` 按合成节奏要帧，不要再用 `AnimationFrame`。
+  - 整屏动画一律通过 `surface.redraw()` 驱动 MyGo 的帧循环：MyGo 1.0 会按显示刷新节奏要帧（D3D11 和内存绘制都有），不要自己写 DwmFlush 限速循环，也不要用 `Painter.AnimationFrame` 拼自绘动画。
   - 显示整屏的飞行层要 10–15ms（首次约 50ms），隐藏也要约 10ms：飞行层空了以后留 2 秒（`layerLinger`），启动时、拖卡片开始时提前显示（`standBy`），别在动画进行中显示。
   - 拖卡片时别让其他卡片响应悬停（会按原尺寸截图）；侧边栏内排序时卡片留在侧边栏窗口里画，只有拖出去（加入舞台、去另一台显示器）才交给飞行层。
   - 高分屏上原尺寸截图很大，设置里的“高分屏上减轻动画负担”（`LightFlights`，默认开）按 100% 缩放的清晰度截飞行用的图。
@@ -161,6 +166,8 @@ stage_mgr_go/
 - 舞台窗口列表（`lineup.go`）的缩略图是 DWM 画在侧边栏窗口之上的：MyGo 画的 tooltip 和遮罩都盖不住它，位置只能每帧用 `placeThumbs` 同步，隐藏时 `dropThumbs`。小框的底色靠 `winapi.CaptureScreen` 读 DWM 合成后的屏幕（不要用 `PrintWindow`，那会让应用重画、闪）；侧边栏不在屏幕上、飞行中、概览中不取色，锁屏时读到纯色就保留旧色。
 - 概览面板的毛玻璃（`glass.go`）是面板出现那一刻截的静态画面：面板显示期间后面的内容变了不会跟着变；纯色背景（`blank`）不截。DWM 只能模糊整个窗口，面板只是侧边栏窗口的一部分，所以自己截屏模糊；截屏时机必须在面板还没画出来时（`strip.frosted`），否则会把面板自己截进去。
 - 检查更新是唯一的联网行为：只在 `app/update.go` 的 goroutine 里发请求（15s 超时），`go run` 没有版本号或关掉 `CheckUpdates` 时不联网；代理要自己读 `winapi.SystemProxy()`，Go 默认只认环境变量代理。新增联网功能先想想是否真的必要。
+- 内存：大头是飞行静帧（5K 屏上每个窗口约 10 MB）。不要用 `ui.Bitmap.ReleasePixels` 省内存：MyGo 的窗口空闲 2 秒就丢掉纹理（`TrimIdle`），下一帧要从 CPU 像素重传，会在主线程上解码而掉帧。`STAGEMANAGER_DEBUG` 下每次收起静帧记一行 `memory: ...`。
+- 显存：MyGo 的窗口隐藏后仍留着交换链缓冲（5K 屏每张约 57 MB，一般两张），`TrimIdle` 只放纹理。新增整屏窗口时：只放 DWM 缩略图的用 `winapi.NewPane`；要画东西的接上 `idleWindow`，显示前 `stop()`、隐藏后 `hid()`。缩小必须画两帧、相隔 0.5 秒以上：MyGo 把尺寸变化当成正在拖边框，第一帧仍用旧的大缓冲，之后那帧才换（`idleSettle`），少画一帧显存不降反升。缓冲放掉后的首次切换，起飞前多约 10ms，动画开头偶尔掉一两帧（测得约 10 次里 2 次，间隔 18–22ms），已知并接受。
 
 ## Git
 

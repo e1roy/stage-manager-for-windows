@@ -26,7 +26,7 @@
 - 复制粘贴的代码块：几行到几十行几乎一样，只有一两个值不同（例如侧边栏、概览、舞台窗口列表、触发角各自算一遍悬停 / 按下 / 动画进度）。
 - 对同一个判别值（动作种类 `act*`、拖动去向 `aim`、侧边栏位置左右、浮动 / 固定模式、设置页 `nav`）的平行 `switch` / `if` 链出现在多个地方。新增一种动作、去向或页面时要改 N 处，数一下要改哪几处。
 - 同一个结构或常量在多个包里各自定义一份（例如 `app` 和 `winapi` 各有一份几何换算、两处各写一份同样的 Win32 结构体或常量）。
-- 同一件事有两种写法并存：例如动画要帧有的用 `pacer`、有的用 `AnimationFrame`；回主线程有的用 `post`、有的直接 `mygo.RunOnMain`；DPI 换算有的走 `strip.toScreen` / `mon.Scale()`，有的就地乘除。
+- 同一件事有两种写法并存：例如回主线程有的用 `post`、有的直接 `mygo.RunOnMain`；DPI 换算有的走 `strip.toScreen` / `mon.Scale()`，有的就地乘除。
 - "新增一个设置项"本身就是一次散弹式修改（`Settings`、`Default()`、`Normalize()`、`Equal/Clone`、`settingsview.go`、`applySettings`）。数出真实要改几处，看有没有哪一处容易漏、漏了也不报错。
 - 用户可见文字没走 `a.tr()`：代码里写死的中文 / 英文字符串、`fmt.Sprintf` 拼出来的界面文案、托盘提示、错误对话框。
 
@@ -56,7 +56,7 @@
   - 移走窗口不走 `parking.Service`、直接 `SetWindowPos` 到桌面外（崩溃后回不来）；
   - 卡片动作不走 `a.request`、切换不走 `switchStage`；
   - 拍静帧不走 `media.capture`（goroutine + 超时）而在主线程 `PrintWindow`；
-  - 界面文字不走 `a.tr()`；整屏动画不走 `pacer`。
+  - 界面文字不走 `a.tr()`；整屏动画不靠 MyGo 的帧循环按显示刷新节奏要帧（自己起 goroutine 循环调 `redraw`）。
   判据：在崩溃恢复、看门狗、无头测试这三种情况下，这段代码的行为和走入口时一样吗？
 
 ### E. MyGo 界面专属
@@ -130,7 +130,7 @@
 - 不要为了长得像而抽象，也不要为了去重而引入接口或泛型。两段代码相似但以后会各自演化，就不算问题。
 - 不报告 `gofmt` / `go vet` / `go tool mygo vet` 已经能处理或已在 CI 里检查的问题。
 - `winapi` 里成片的 `proc` 声明、按 SDK 原样镜像的结构体、紧贴 syscall 的 `unsafe.Pointer` 转换是必要的，不算坏味道。
-- AGENTS.md 中标为有意的设计不算问题，例如：钩子回调只用原子变量不加锁；同进程内焦点移动不拍静帧（`sameProcess`）；文件资源管理器的窗口照样拍静帧；放回时带 `SWP_FRAMECHANGED`；飞行层留在最上层并用 `hole` 避开被拖窗口；`layerLinger` 2 秒和 `standBy` 提前显示；`pacer` 代替 `AnimationFrame`；毛玻璃是出现那一刻的静态截图；`Split` 跟着切换请求在 `commit` 里生效；"幽灵"卡片用 `Cache()` 和叠灰度副本实现；`.codebuddy/plans/` 里分析过的阴影时序常量。
+- AGENTS.md 中标为有意的设计不算问题，例如：钩子回调只用原子变量不加锁；同进程内焦点移动不拍静帧（`sameProcess`）；文件资源管理器的窗口照样拍静帧；放回时带 `SWP_FRAMECHANGED`；飞行层留在最上层并用 `hole` 避开被拖窗口；`layerLinger` 2 秒和 `standBy` 提前显示；整屏动画靠 MyGo 帧循环按显示刷新节奏要帧；毛玻璃是出现那一刻的静态截图；`Split` 跟着切换请求在 `commit` 里生效；"幽灵"卡片用 `Cache()` 和叠灰度副本实现；`.codebuddy/plans/` 里分析过的阴影时序常量。
 - 需要大规模重构的问题（拆分 `App` / `display`、拆分上帝文件、把隐式状态机整体改写），只报告并标为"单独立项"，不要展开设计细节。
 - 不建议引入新依赖（除 MyGo 和 `golang.org/x/image` 外），不建议用 cgo。
 
@@ -140,7 +140,7 @@
      1. `internal/winapi`（资源配对、`Call` 返回值、`unsafe`、钩子线程）
      2. `internal/catalog` + `internal/parking` + `main.go`（停放日志、崩溃恢复、退出流程）
      3. `internal/stage` + `internal/settings` + `internal/i18n` + `internal/update`（纯逻辑、持久化兼容、零值陷阱）
-     4. `app` 的切换与动画：`switch.go`、`flights.go`、`pacer.go`、`media.go`、`peek.go`
+     4. `app` 的切换与动画：`switch.go`、`flights.go`、`bridge.go`、`media.go`、`peek.go`
      5. `app` 的输入：`events.go`、`drag.go`、`carddrag.go`
      6. `app` 的侧边栏与面板：`strip.go`、`stripview.go`、`layout.go`、`lineup.go`、`tint.go`、`overview.go`、`corner.go`、`glass.go`、`iconfit.go`
      7. `app` 的其余：`app.go`、`settingsview.go`、`tray.go`、`update.go`、`debug.go`

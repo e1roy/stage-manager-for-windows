@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"image"
 	"image/png"
+	"math"
 	"slices"
 	"sync"
 	"time"
@@ -16,8 +17,20 @@ import (
 	xdraw "golang.org/x/image/draw"
 )
 
-// cardStillHeight is the most pixels a card needs of a window's height.
-const cardStillHeight = 640
+// plainStillHeight is how tall a window's still is taken for a flight that
+// need not be as sharp as the window: into its card, at low quality.
+const plainStillHeight = 640
+
+// leastCardStill is the fewest pixels tall a card's still is, whatever it
+// shows at: a flight whose own picture is not back in time draws it instead
+// (media.prepare), and it is not to be a blur.
+const leastCardStill = 320
+
+// cardStillHeight is how tall the still a card draws is on a display of
+// scale: no window shows taller in a card, the pointer over it included.
+func cardStillHeight(scale float64) int {
+	return min(max(int(math.Ceil(maxCardHeight*cardHoverLift*scale)), leastCardStill), plainStillHeight)
+}
 
 // flyBudgets bound the memory the stills flights draw take, by quality: a
 // window on a 5K display is some 59 MB at the size it shows, and one of
@@ -48,10 +61,10 @@ func stillHeight(h winapi.HWND, light bool) int {
 		height = min(height, int(mon.Monitor.H()))
 	}
 	if scale := mon.Scale(); light && scale > 1 {
-		height = max(int(float64(height)/scale), cardStillHeight)
+		height = max(int(float64(height)/scale), plainStillHeight)
 	}
 	if height <= 0 {
-		height = cardStillHeight
+		height = plainStillHeight
 	}
 	return height
 }
@@ -61,12 +74,26 @@ func stillHeight(h winapi.HWND, light bool) int {
 // the stage draws it at.
 type still struct {
 	card *ui.Bitmap
-	fly  *ui.Bitmap // the same as card while the window is a card's size
+	fly  *ui.Bitmap // the same as card while the window is no larger, or it rests
 	// flyBytes is what fly takes in memory, counted only while it is a
 	// picture of its own.
 	flyBytes int
 	at       time.Time
+	// img is the pixels fly shows, shared with it, for rest to pack; nil
+	// while fly is the card's.
+	img *image.RGBA
+	// packed is the same picture compressed, once rest packed it. While the
+	// still rests, fly is the card's and packed the only full picture.
+	packed *packed
+	// used is when a flight last had a use for fly, or might soon have.
+	used            time.Time
+	packing, waking bool
+	// full says fly is as sharp as the window shows, as preview takes it.
+	full bool
 }
+
+// resting reports whether the flight's picture is only there packed.
+func (st *still) resting() bool { return st.packed != nil && st.img == nil }
 
 // media holds the pictures the strips show: stills of windows and icons of
 // apps. It lives on the main thread; captures run on goroutines.
@@ -121,14 +148,20 @@ func (m *media) still(h winapi.HWND) *still { return m.stills[h] }
 // as sharp as the picture it draws. It runs while the pointer is on the
 // card, so it costs nothing on the way of a click.
 func (m *media) preview(ws []catalog.Window) {
-	var hs []winapi.HWND
+	var hs, rested []winapi.HWND
 	for _, w := range ws {
-		if st := m.stills[w.HWND]; st != nil && st.fly != nil && st.fly != st.card {
-			continue
+		if st := m.stills[w.HWND]; st != nil {
+			st.used = time.Now()
+			if st.resting() && !st.waking {
+				rested = append(rested, w.HWND)
+			}
+			if st.full {
+				continue
+			}
 		}
 		hs = append(hs, w.HWND)
 	}
-	m.capture(hs, true, 2*time.Second, nil)
+	m.prepare(hs, rested, true, 2*time.Second, nil)
 }
 
 // shot is a capture on its way to the main thread: the picture the window
@@ -138,13 +171,18 @@ type shot struct {
 	h    winapi.HWND
 	img  *image.RGBA
 	card *image.RGBA
+	// full says img is the size the window shows at, or was asked to be.
+	full bool
+	// from is what img was unpacked from, for a still woken rather than
+	// taken; it has no card then.
+	from *packed
 }
 
 // capture takes stills of windows on goroutines and calls done on the main
 // thread once all are in, or after timeout, so that a window that does not
 // answer cannot hold up a switch; stills arriving later still reach the
 // strip. A full capture is the size the window shows at, for a flight into
-// the stage; the others are a card's size, which a window flying out shrinks
+// the stage; the others are plainStillHeight, which a window flying out shrinks
 // into and a flight back in grows from.
 //
 // A window already being captured is not asked again: a second capture
@@ -152,8 +190,23 @@ type shot struct {
 // capture would wait on it, holding one of the few slots, and every switch
 // away from it would take another until none was left for the others.
 func (m *media) capture(hs []winapi.HWND, full bool, timeout time.Duration, done func()) {
+	m.prepare(hs, nil, full, timeout, done)
+}
+
+// prepare is capture that also wakes the stills of the windows of wake that
+// rest, for flights about to draw them, within the same timeout: one that
+// is not back by then flies at its card's size.
+func (m *media) prepare(hs, wake []winapi.HWND, full bool, timeout time.Duration, done func()) {
+	wake = slices.DeleteFunc(slices.Clone(wake), func(h winapi.HWND) bool {
+		st := m.stills[h]
+		if st == nil {
+			return true
+		}
+		st.used = time.Now()
+		return !st.resting()
+	})
 	hs = slices.DeleteFunc(slices.Clone(hs), func(h winapi.HWND) bool { return m.pending[h] || winapi.IsHung(h) })
-	if len(hs) == 0 {
+	if len(hs)+len(wake) == 0 {
 		if done != nil {
 			done()
 		}
@@ -164,7 +217,9 @@ func (m *media) capture(hs []winapi.HWND, full bool, timeout time.Duration, done
 	light, shoot := m.light, m.shoot
 	// Some apps flash when asked to draw themselves: a capture nobody
 	// expected is worth seeing in the log.
-	debugf("capture %x full=%v", hs, full)
+	if len(hs) > 0 {
+		debugf("capture %x full=%v", hs, full)
+	}
 	var mu sync.Mutex
 	var got []shot
 	var wg sync.WaitGroup
@@ -175,18 +230,34 @@ func (m *media) capture(hs []winapi.HWND, full bool, timeout time.Duration, done
 		go func() {
 			defer wg.Done()
 			m.sem <- struct{}{}
-			height := cardStillHeight
+			height := plainStillHeight
 			if full {
 				height = stillHeight(h, light)
 			}
 			img := shoot(h, height)
 			<-m.sem
 			card := img
-			if img != nil && img.Rect.Dy() > cardStillHeight {
-				card = shrink(img, cardStillHeight)
+			if img != nil {
+				mon := winapi.MonitorInfo(winapi.MonitorFromWindow(h))
+				if ch := cardStillHeight(mon.Scale()); img.Rect.Dy() > ch {
+					card = shrink(img, ch)
+				}
 			}
 			mu.Lock()
-			got = append(got, shot{h, img, card})
+			got = append(got, shot{h: h, img: img, card: card, full: full})
+			mu.Unlock()
+		}()
+	}
+	for _, h := range wake {
+		st := m.stills[h]
+		st.waking = true
+		p := st.packed
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			img := p.unpack()
+			mu.Lock()
+			got = append(got, shot{h: h, img: img, from: p})
 			mu.Unlock()
 		}()
 	}
@@ -221,6 +292,10 @@ func (m *media) capture(hs []winapi.HWND, full bool, timeout time.Duration, done
 // take keeps captured pictures as bitmaps. Main thread.
 func (m *media) take(shots []shot) {
 	for _, s := range shots {
+		if s.from != nil {
+			m.woken(s)
+			continue
+		}
 		delete(m.pending, s.h)
 		if s.img == nil {
 			continue
@@ -232,6 +307,7 @@ func (m *media) take(shots []shot) {
 		}
 		m.flyBytes -= st.flyBytes
 		st.flyBytes = 0
+		st.img, st.packed = nil, nil
 		// The flight's picture may be the card's one; a new one must not
 		// take the card's bitmap over.
 		if st.fly == st.card {
@@ -244,9 +320,11 @@ func (m *media) take(shots []shot) {
 			put(&st.fly, s.img)
 			w, h := st.fly.Size()
 			st.flyBytes = w * h * 4
+			st.img = s.img
 		}
 		m.flyBytes += st.flyBytes
-		st.at = time.Now()
+		st.at, st.full = time.Now(), s.full
+		st.used = st.at
 		// Right away, so that a batch of captures never holds more than
 		// the budget at once.
 		m.trim()
@@ -268,27 +346,31 @@ func put(bmp **ui.Bitmap, img *image.RGBA) {
 func shrink(img *image.RGBA, height int) *image.RGBA {
 	w := max(1, int(float64(img.Rect.Dx())*float64(height)/float64(img.Rect.Dy())))
 	small := image.NewRGBA(image.Rect(0, 0, w, height))
-	xdraw.ApproxBiLinear.Scale(small, small.Rect, img, img.Rect, xdraw.Over, nil)
+	// By a whole factor first, averaging all it drops: a card's still is
+	// several times smaller than the window, and sampled here and there its
+	// text would break into dots. What is left is less than half to go.
+	if f := img.Rect.Dy() / height; f > 1 {
+		img = shrinkBy(img, f)
+	}
+	xdraw.ApproxBiLinear.Scale(small, small.Rect, img, img.Rect, xdraw.Src, nil)
 	return small
 }
 
 // trim drops the flight pictures used longest ago once they take more
-// memory than the budget allows; those windows fly to the stage at their
-// card's size, which is less sharp.
+// memory than the budget allows; those not packed yet fly to the stage at
+// their card's size, which is less sharp.
 func (m *media) trim() {
 	for m.flyBytes > m.budget {
 		var oldest *still
 		for _, st := range m.stills {
-			if st.flyBytes > 0 && (oldest == nil || st.at.Before(oldest.at)) {
+			if st.flyBytes > 0 && (oldest == nil || st.used.Before(oldest.used)) {
 				oldest = st
 			}
 		}
 		if oldest == nil {
 			return
 		}
-		oldest.fly = oldest.card
-		m.flyBytes -= oldest.flyBytes
-		oldest.flyBytes = 0
+		m.drop(oldest)
 	}
 }
 

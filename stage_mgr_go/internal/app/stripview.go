@@ -58,12 +58,6 @@ var catchUp = ui.Animation{Spring: ui.SpringOptions{Duration: 200 * time.Millise
 // eye.
 const slidePrecision = 0.05
 
-// precise is spring animation a resting within precision of its target.
-func precise(a ui.Animation, precision float64) ui.Animation {
-	a.Spring.Precision = precision
-	return a
-}
-
 func (d *display) card(key string) *cardState {
 	st := d.cards[key]
 	if st == nil {
@@ -94,21 +88,22 @@ var (
 	// here the left one, cardEnter DIPs out and at cardEnterScale. They
 	// leave at once: a card that goes is either flying to the stage, where
 	// its flight takes over, or an app that closed.
-	cardSlide      = precise(ui.Snappy, slidePrecision)
+	cardSlide      = precise(springFollow, slidePrecision)
 	cardEnter      = float32(36)
 	cardEnterScale = float32(0.86)
-	// What fades moves nothing: it fades while the desktop asks for less
-	// motion, when what moves goes at once.
-	cardFade = ui.Animation{Spring: precise(ui.Snappy, 0.002).Spring, NonMotion: true}
+	// Opacity must not swing past 1, as the slide it goes with may.
+	cardFade = fading(springRetreat)
 	// cardTurn turns a card, in degrees, cardLift lifts it, by its scale,
 	// and cardBack brings one dragged back to its slot, in DIPs.
-	cardTurn  = precise(ui.Snappy, 0.02)
-	cardLift  = precise(ui.Snappy, 0.0005)
-	cardBack  = precise(ui.Smooth, slidePrecision)
-	fadeQuick = ui.Animation{Duration: 160 * time.Millisecond, NonMotion: true}
+	cardTurn = precise(springFollow, 0.02)
+	cardLift = precise(springFollow, 0.0005)
+	cardBack = precise(springRetreat, slidePrecision)
+	// fadeQuick fades what the pointer lights up, and turns back smoothly
+	// as the pointer leaves half-way.
+	fadeQuick = fading(springFeedback)
 	// ghostFade is how long the card of the apps on the stage takes to become
 	// a ghost, or back to a card: as long as the windows take to leave it.
-	ghostFade = ui.Animation{Duration: 320 * time.Millisecond, NonMotion: true}
+	ghostFade = fadeOver(320 * time.Millisecond)
 	// shakeSize is how far, in DIPs, the stage's card is knocked aside when
 	// clicked: the strip has the room, its cards keeping stripPadLeft and
 	// stripPadRight from its edges. shakeSpring lets it swing back and forth
@@ -327,9 +322,9 @@ func (s *strip) revealTarget() float32 {
 // its window up a while longer, bouncing back out of sight.
 func (s *strip) revealMotion() ui.Animation {
 	if s.shown {
-		return precise(ui.Snappy, slidePrecision)
+		return precise(springEmerge, slidePrecision)
 	}
-	return precise(ui.Smooth, slidePrecision)
+	return precise(springSink, slidePrecision)
 }
 
 // revealAt is how far the strip has slid, as it shows.
@@ -438,7 +433,7 @@ func (s *strip) footer(w, h float32) ui.Rect {
 	}
 	hot := v.to("footer.hot", b2f(hovered), fadeQuick)
 	down := v.to("footer.down", b2f(pressed), panelPress)
-	press := v.to("footer.press", 1-0.08*b2f(pressed), ui.Snappy)
+	press := v.to("footer.press", 1-0.08*b2f(pressed), precise(springFeedback, 0.0005))
 	lit := max(down, flash)
 	accent, outlined := a.accent()
 	// Under the pointer the border takes the accent, as the corner
@@ -865,7 +860,7 @@ func (s *strip) cardBody(key string, an *cardAnims) {
 	case st.dragging:
 		lift = 1.08
 	case live:
-		lift = 1.045
+		lift = cardHoverLift
 	}
 	v.aim(an.lift, lift, cardLift)
 	if !st.dragging {
@@ -1156,7 +1151,7 @@ var (
 	markWidth = float32(2)
 	// markLighten is how far the accent is mixed toward white for the outline.
 	markLighten = float32(0.4)
-	markFade    = ui.Animation{Duration: 240 * time.Millisecond, NonMotion: true}
+	markFade    = fadeOver(240 * time.Millisecond)
 )
 
 // motion says what moves in the strip, for the debug log.
@@ -1194,6 +1189,8 @@ func (s *strip) dragPoses(g *set, box ui.Rect, ox, oy, lift, tilt float32) map[w
 		x, y, pw, ph := s.toScreen(lifted(card, stack[i], lift, right))
 		p := pose{x: x, y: y, w: pw, h: ph, tilt: tilt * turnSign(right)}
 		poses[w.HWND] = p
+		// Held however long, it stays as sharp.
+		st.used = time.Now()
 		list = append(list, flight{still: st.fly, from: p})
 	}
 	if len(list) > 0 {
