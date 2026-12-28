@@ -1073,6 +1073,7 @@ func (sw *settingsWindow) stagePane(f form, tr *i18n.Strings) {
 		f.child(&sw.s.HideInactive, tr.MinimizeToStrip, tr.MinimizeToStripDesc, tr.ClickDesktopNeedsHide, func(f form) {
 			f.toggle(&sw.s.MinimizeToStrip, tr.MinimizeToStrip)
 		})
+		f.row(tr.AutoHideSidebar, tr.AutoHideSidebarDesc, func() { f.toggle(&sw.s.AutoHideSidebar, tr.AutoHideSidebar) })
 	})
 	f.section(tr.Grouping, func() {
 		f.row(tr.SplitWindows, tr.SplitWindowsDesc, func() { f.toggle(&sw.s.SplitWindows, tr.SplitWindows) })
