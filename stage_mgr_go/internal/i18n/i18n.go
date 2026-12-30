@@ -172,9 +172,6 @@ type Strings struct {
 	// LightFlights names flying windows at a lower resolution, which
 	// LightFlightsDesc explains.
 	LightFlights, LightFlightsDesc string
-	// ArcFlights names windows flying in an arc, which ArcFlightsDesc
-	// explains.
-	ArcFlights, ArcFlightsDesc string
 	// FlightSpeed names how fast windows fly between the cards and the
 	// stage, which FlightSpeedDesc explains.
 	FlightSpeed, FlightSpeedDesc string

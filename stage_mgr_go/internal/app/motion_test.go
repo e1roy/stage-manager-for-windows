@@ -126,7 +126,7 @@ func TestTakeOverWithWindowsOnTheGround(t *testing.T) {
 		{hwnd: ground, still: still, from: desk, to: slot, holdsShadow: true, fromOp: 1, toOp: 1},
 		{hwnd: air, still: still, from: was[air].at, vel: was[air].vel, to: glideFrom, turned: true, fromOp: 1, toOp: 1},
 	}
-	tr := newTrip(list, flightTime, now, false)
+	tr := newTrip(list, flightTime, now)
 	if tr.hold != takeOffDelay {
 		t.Fatalf("holds %v: the window on the desktop must be covered before it goes", tr.hold)
 	}
@@ -164,7 +164,8 @@ func TestTakeOverWithWindowsOnTheGround(t *testing.T) {
 	}
 	tt.Frame()
 	tt.Frame()
-	if x(ground) >= desk.x {
+	// It shrinks before it crosses, so its left edge may go either way.
+	if x(ground) == desk.x {
 		t.Fatal("does not leave after take-off")
 	}
 
@@ -176,7 +177,7 @@ func TestTakeOverWithWindowsOnTheGround(t *testing.T) {
 		{hwnd: ground, still: still, from: was[ground].at, vel: was[ground].vel, to: desk, turned: true, fromOp: 1, toOp: 1},
 		{hwnd: air, still: still, from: was[air].at, vel: was[air].vel, to: glideTo, turned: true, fromOp: 1, toOp: 1},
 	}
-	tr = newTrip(next, flightTime, now, false)
+	tr = newTrip(next, flightTime, now)
 	if tr.hold != 0 {
 		t.Fatalf("holds %v with every window in the air", tr.hold)
 	}
@@ -206,7 +207,7 @@ func TestTripLog(t *testing.T) {
 		{hwnd: 1, still: still, from: glideFrom, to: glideTo, turned: true, fromOp: 1, toOp: 1},
 		{hwnd: 2, still: still, from: glideTo, to: glideFrom, holdsShadow: true, fromOp: 1, toOp: 1},
 	}
-	tr := newTrip(l.list, flightTime, tt.Now(), false)
+	tr := newTrip(l.list, flightTime, tt.Now())
 	if tr.log != nil {
 		t.Fatal("logs without being asked to")
 	}
@@ -255,25 +256,81 @@ func TestGlideSetsOffBriskly(t *testing.T) {
 	}
 }
 
-// TestArcBendsAndLands: a window sent off in an arc leaves the straight way,
-// and lands where it would have, without swinging past.
-func TestArcBendsAndLands(t *testing.T) {
-	to := pose{x: 1900, y: 900, w: 1280, h: 800}
-	vel := arched(launch(glideFrom, to, flightTime))
-	bend, last := 0.0, glideFrom
-	for i := 1; i <= 100; i++ {
-		at := glideAt(float64(i)/100, flightTime).pose(glideFrom, vel, to)
-		if at.x < last.x || at.x > to.x || at.y < last.y || at.y > to.y {
-			t.Fatalf("at %v after %v, bound for %v", at, last, to)
+// arcX is where across the screen the middle of a window is that grew s of
+// the way on the arc from card to stage, as measured on macOS.
+func arcX(card, stage pose, s float64) float64 {
+	from, to := card.x+card.w/2, stage.x+stage.w/2
+	return from + (to-from)*(1.88*s-0.88*s*s)
+}
+
+// TestArcIsOneWay: windows fly the arc macOS has, the same one in and out,
+// whichever side the strip is on, and never turn back on it.
+func TestArcIsOneWay(t *testing.T) {
+	stage := pose{x: 900, y: 500, w: 1280, h: 800}
+	for _, card := range []pose{glideFrom, {x: 3600, y: 60, w: 180, h: 112, tilt: -12}} {
+		for _, in := range []bool{true, false} {
+			fl := flight{from: card, to: stage, lands: in}
+			if !in {
+				fl.from, fl.to = stage, card
+			}
+			list := []flight{fl}
+			newTrip(list, flightTime, time.Now())
+			f := &list[0]
+			last := f.from.x + f.from.w/2
+			for i := 0; i <= 100; i++ {
+				at := f.at(glideAt(float64(i)/100, flightTime))
+				x := at.x + at.w/2
+				if want := arcX(card, stage, (at.w-card.w)/(stage.w-card.w)); math.Abs(x-want) > 1e-6 {
+					t.Fatalf("in %v, step %d: middle at %v, want %v", in, i, x, want)
+				}
+				if (x-last)*(f.to.x+f.to.w/2-f.from.x-f.from.w/2) < -1e-6 {
+					t.Fatalf("in %v, step %d: turns back from %v to %v", in, i, last, x)
+				}
+				last = x
+			}
+			if at := f.at(glideAt(1, flightTime)); at != f.to {
+				t.Fatalf("lands at %v, want %v", at, f.to)
+			}
 		}
-		straight := glideFrom.y + (to.y-glideFrom.y)*(at.x-glideFrom.x)/(to.x-glideFrom.x)
-		bend, last = max(bend, straight-at.y), at
 	}
-	if last != to {
-		t.Fatalf("lands at %v, want %v", last, to)
-	}
-	if way := to.y - glideFrom.y; bend < 0.1*way || bend > 0.35*way {
-		t.Fatalf("bends %.0f px on a way %.0f px down", bend, way)
+}
+
+// TestArcTurns: turned in the air, a window goes on from where it is as fast
+// as it went. Bound back for its own card it stays on the arc; for another
+// one, it lands there all the same.
+func TestArcTurns(t *testing.T) {
+	stage := pose{x: 900, y: 500, w: 1280, h: 800}
+	moved := glideFrom
+	moved.x, moved.y = 300, 900
+	for _, card := range []pose{glideFrom, moved} {
+		a, d := perfApp(2)
+		now := time.Now()
+		l := &layer{list: []flight{{hwnd: 1, from: glideFrom, to: stage, lands: true}}}
+		l.trip = newTrip(l.list, flightTime, now)
+		l.trip.phase, l.trip.start = tripStopped, now
+		f := &flights{a: a, layers: map[string]*layer{d.mon.Device: l}}
+
+		now = now.Add(80 * time.Millisecond)
+		was := f.airborne(d, now)[1]
+		before := f.airborne(d, now.Add(-100*time.Microsecond))[1]
+		if got := (was.at.x - before.at.x) / 1e-4; math.Abs(got-was.vel.x) > 0.02*was.vel.x {
+			t.Fatalf("goes at %v, said to go at %v", got, was.vel.x)
+		}
+		back := []flight{{hwnd: 1, from: was.at, vel: was.vel, arc: was.arc, to: card, turned: true}}
+		newTrip(back, flightTime, now)
+		fl := &back[0]
+		if at, v := fl.at(glideAt(0, flightTime)), fl.velocity(glideAt(0, flightTime)); math.Abs(at.x-was.at.x) > 1e-6 || math.Abs(v.x-was.vel.x) > 1e-6*was.vel.x {
+			t.Fatalf("at %v going %v is turned at %v going %v", was.at.x, was.vel.x, at.x, v.x)
+		}
+		for i := 0; card == glideFrom && i <= 100; i++ {
+			at := fl.at(glideAt(float64(i)/100, flightTime))
+			if x, want := at.x+at.w/2, arcX(card, stage, (at.w-card.w)/(stage.w-card.w)); math.Abs(x-want) > 1e-6 {
+				t.Fatalf("on the way back, step %d: middle at %v, want %v", i, x, want)
+			}
+		}
+		if at := fl.at(glideAt(1, flightTime)); at != card {
+			t.Fatalf("lands at %v, want %v", at, card)
+		}
 	}
 }
 

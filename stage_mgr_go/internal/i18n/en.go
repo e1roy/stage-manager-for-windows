@@ -99,8 +99,6 @@ var en = Strings{
 	MediumDesc:       "Windows leave the stage as full-size snapshots too; up to about 384 MB.",
 	High:             "High",
 	HighDesc:         "Up to about 1 GB; more apps stay sharp when you switch back to them.",
-	ArcFlights:       "Fly in an arc",
-	ArcFlightsDesc:   "Windows bend into place on their way between the sidebar and the stage, instead of flying straight.",
 	LightFlights:     "Lighter animation on high-DPI displays",
 	LightFlightsDesc: "Windows fly as sharp as on a display scaled to 100%, so at 200%, each frame draws a quarter of the pixels and the animation stays smooth. They blur slightly in flight and are sharp again once they land.",
 	FlightSpeed:      "Switch animation speed",

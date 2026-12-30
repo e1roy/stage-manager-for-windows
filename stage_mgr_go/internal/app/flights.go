@@ -153,6 +153,7 @@ type flight struct {
 	hwnd     winapi.HWND
 	from, to pose
 	vel      pose // how fast it goes at its from, a second
+	arc      arc  // the bent way it takes, set by newTrip
 	// turned is set for a flight taken over in the air from a switch
 	// stopped mid-way: it is on the move from trip.turned on.
 	turned         bool
@@ -282,8 +283,8 @@ func (t *trip) to(q tripPhase) bool {
 }
 
 // newTrip is the trip that flies list, whose flights in the air were taken
-// over at now, in span; arc sends the others off in an arc.
-func newTrip(list []flight, span time.Duration, now time.Time, arc bool) *trip {
+// over at now, in span.
+func newTrip(list []flight, span time.Duration, now time.Time) *trip {
 	t := &trip{hold: takeOffDelay, span: span, turned: now}
 	if !slices.ContainsFunc(list, func(fl flight) bool { return !fl.fadeOut }) {
 		t.span = fadeTime
@@ -292,13 +293,13 @@ func newTrip(list []flight, span time.Duration, now time.Time, arc bool) *trip {
 	for i := range list {
 		fl := &list[i]
 		fl.pace = float64(t.span) / float64(fadeTime)
+		fl.route(t.span)
 		if fl.fadeOut {
 			fl.to = coast(fl.from, fl.vel, t.span)
 		} else if !fl.turned {
 			fl.vel = launch(fl.from, fl.to, t.span)
-			if arc {
-				fl.vel = arched(fl.vel)
-			}
+			_, v := fl.arc.off(fl.arc.from, fl.arc.vel)
+			fl.vel.x += v
 		}
 		turned = turned || fl.turned
 		covers = covers || fl.holdsShadow
@@ -308,6 +309,33 @@ func newTrip(list []flight, span time.Duration, now time.Time, arc bool) *trip {
 		t.hold = 0
 	}
 	return t
+}
+
+// route lays out the arc f takes in span. One turned in the air knows the
+// arc it was on: how far it grew on it, and the end it is not bound for.
+func (f *flight) route(span time.Duration) {
+	a := &f.arc
+	a.on = !f.fadeOut
+	middle := func(p pose) float64 { return p.x + p.w/2 }
+	if !f.turned {
+		a.card, a.stage, a.from = middle(f.to), middle(f.from), 1
+		if f.lands {
+			a.card, a.stage, a.from = a.stage, a.card, 0
+		}
+	}
+	switch {
+	case f.fadeOut:
+		// It fades at the size it has.
+		a.to, a.vel = a.from, 0
+		return
+	case f.lands:
+		a.stage, a.to = middle(f.to), 1
+	default:
+		a.card, a.to = middle(f.to), 0
+	}
+	if !f.turned {
+		a.vel = (a.to - a.from) * glideLaunch * glideRate / span.Seconds()
+	}
 }
 
 // left is when flight fl set off, zero while it waits to.
@@ -335,12 +363,26 @@ func (t *trip) progress(fl *flight, now time.Time) float64 {
 type aloft struct {
 	at    pose
 	vel   pose
+	arc   arc // the one it was on, from where it is
 	shade shade
 	op    float32
 }
 
 // at is where f shows as far as g is from its from to its to.
-func (f *flight) at(g glide) pose { return g.pose(f.from, f.vel, f.to) }
+func (f *flight) at(g glide) pose {
+	p := g.pose(f.from, f.vel, f.to)
+	x, _ := f.arc.bend(g)
+	p.x += x
+	return p
+}
+
+// velocity is how fast f goes there.
+func (f *flight) velocity(g glide) pose {
+	v := g.velocity(f.from, f.vel, f.to)
+	_, x := f.arc.bend(g)
+	v.x += x
+	return v
+}
 
 // layer is a transparent window over a whole display, the strip included,
 // that lets every click through. It shows the flights while a switch runs,
@@ -619,6 +661,7 @@ func (f *flights) run(d *display, departing, arriving []catalog.Window, from map
 		if a, ok := air[w.HWND]; ok {
 			// Turned back on its way home: its real window is long gone.
 			fl.from, fl.vel, fl.shade, fl.fromOp, fl.holdsShadow, fl.turned = a.at, a.vel, a.shade, a.op, false, true
+			fl.arc = a.arc
 		}
 		if fade {
 			// Its shadow goes with it. One already in the air comes to a
@@ -656,6 +699,7 @@ func (f *flights) run(d *display, departing, arriving []catalog.Window, from map
 		if a, aloft := air[w.HWND]; aloft {
 			// Turned back on its way into its card.
 			fl.from, fl.vel, fl.shade, fl.fromOp, fl.turned = a.at, a.vel, a.shade, a.op, true
+			fl.arc = a.arc
 		} else if !ok {
 			// Not in a card: it grows in place.
 			fl.from = pose{x: home.x + home.w*0.03, y: home.y + home.h*0.03, w: home.w * 0.94, h: home.h * 0.94}
@@ -691,7 +735,7 @@ func (f *flights) run(d *display, departing, arriving []catalog.Window, from map
 	}
 	sw.lap("app shadows")
 	defer sw.report("flights: setting off")
-	t := newTrip(list, f.a.flightSpan(), now, f.a.settings.ArcFlights)
+	t := newTrip(list, f.a.flightSpan(), now)
 	if debugOn {
 		t.log = newTripLog(t, list, slices.Concat(departing, arriving))
 	}
@@ -833,7 +877,9 @@ func (f *flights) airborne(d *display, now time.Time) map[winapi.HWND]aloft {
 		p := l.trip.progress(fl, now)
 		g := glideAt(p, l.trip.span)
 		e := g.eased(!fl.turned)
-		out[fl.hwnd] = aloft{at: fl.at(g), vel: g.velocity(fl.from, fl.vel, fl.to), shade: lerpShade(fl.shade, fl.toward(fg), float32(e)), op: fl.opacity(p, e)}
+		way := fl.arc
+		way.from, way.vel = fl.arc.grown(g)
+		out[fl.hwnd] = aloft{at: fl.at(g), vel: fl.velocity(g), arc: way, shade: lerpShade(fl.shade, fl.toward(fg), float32(e)), op: fl.opacity(p, e)}
 	}
 	return out
 }
