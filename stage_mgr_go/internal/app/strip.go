@@ -413,7 +413,20 @@ func (s *strip) over(p winapi.Point) bool {
 			return true
 		}
 	}
-	return inside(s.footerHit, x, y, 0)
+	if inside(s.footerHit, x, y, 0) {
+		return true
+	}
+	// The lifted close button can extend beyond the resting card and its
+	// slop. Use its live target in the same unshifted coordinates as the cards.
+	overClose := false
+	if s.shown && s.v != nil {
+		s.v.visit(func(h *hit) bool {
+			part, ok := h.key.(cardPart)
+			overClose = ok && part.part == "close" && h.rect().Contains(ui.Point{X: x, Y: y})
+			return overClose
+		})
+	}
+	return overClose
 }
 
 // cardBand is the band of the screen the cards take, in pixels: a window
