@@ -29,18 +29,20 @@ const (
 	// bottom edge and as far below the cards.
 	footerInset = 14
 	// A card is no taller than maxCardHeight, and grows by cardHoverLift
-	// under the pointer: together, the most a still in it shows at.
+	// under the pointer: together, the most a still in it shows at. Growing
+	// is all a card does there, by as much as measured on macOS (6 to 7%).
 	maxCardHeight = 172
-	cardHoverLift = 1.045
+	cardHoverLift = 1.065
 )
 
 // panel is the size of the panel that opens the overview, as the settings
 // give it: its width a share of the cards', and its height in DIPs.
 type panel struct{ share, h float32 }
 
-// cardTilts returns the degrees a resting card turns at a tilt setting, and
-// a hovered one, which turns a quarter of that to face the user.
-func cardTilts(level int) (rest, hover float32) {
+// cardTilts returns the degrees a card in the strip turns at a tilt setting,
+// the pointer over it or not, as on macOS, and one being dragged, which
+// turns a quarter of that to face the user.
+func cardTilts(level int) (rest, dragged float32) {
 	rest = float32(level) * tiltStep
 	return rest, rest / 4
 }

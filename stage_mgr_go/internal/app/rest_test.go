@@ -138,7 +138,7 @@ func TestCardStillHeight(t *testing.T) {
 	for _, c := range []struct {
 		scale float64
 		want  int
-	}{{1, leastCardStill}, {2, 360}, {3, 540}, {5, plainStillHeight}} {
+	}{{1, leastCardStill}, {2, 367}, {3, 550}, {5, plainStillHeight}} {
 		if got := cardStillHeight(c.scale); got != c.want {
 			t.Errorf("at %v: %d, want %d", c.scale, got, c.want)
 		}

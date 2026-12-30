@@ -181,7 +181,7 @@ func (a *App) start(r *switchRequest) {
 		sw := newStopwatch()
 		defer sw.report("switch: setting the flights off")
 		// The arriving windows grow out of the cards as they show now,
-		// still turned and lifted by the pointer over them.
+		// still lifted by the pointer over them.
 		from := a.flights.cardPoses(d, arriving, true)
 		sw.lap("card poses")
 		r.commit(time.Now())

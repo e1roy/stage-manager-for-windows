@@ -840,7 +840,7 @@ func (s *strip) cardBody(key string, an *cardAnims) {
 	}
 	st.over = over
 	// No switch follows a click on the stage's own card, so the pointer over
-	// it neither turns nor lifts it, nor takes the pictures of its windows,
+	// it does not lift it, nor takes the pictures of its windows,
 	// which the user is in; held and moved, it is a card like the others.
 	live := hovered && (!g.staged || st.dragging)
 	if live && !st.dragging {
@@ -848,9 +848,10 @@ func (s *strip) cardBody(key string, an *cardAnims) {
 		// the size the card cannot show.
 		a.media.preview(g.windows)
 	}
-	tilt, hoverTilt := cardTilts(a.settings.Tilt)
-	if live {
-		tilt = hoverTilt
+	// The pointer over a card does not turn it, as on macOS: it only grows.
+	tilt, dragTilt := cardTilts(a.settings.Tilt)
+	if live && st.dragging {
+		tilt = dragTilt
 	}
 	v.aim(an.tilt, tilt, cardTurn)
 	lift := float32(1)

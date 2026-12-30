@@ -18,6 +18,7 @@ Stage Manager for Windows：在 Windows 10/11 上复刻 macOS“台前调度”�
 | `README.md`、`README.zh-CN.md`（根目录） | 面向用户：功能、安装、用法、已知问题、致谢（英文/中文两版，改功能时要一起改）。构建、架构与调试在 `stage_mgr_go/README.md`。 |
 | `其他项目参考代码/` | 第三方参考项目（StageManagerForWindows，C#），只读参考，**未纳入版本控制，不要 `git add`**。 |
 | `docs/CODEMAP.md` | **动手改代码前先读**：逐文件的符号表、核心数据结构、启动/刷新/切换/拖动/概览/舞台窗口列表/检查更新的流程、常见改动落点、调试与测试地图。 |
+| `docs/mac 台前调度动画曲线分析.md` | 从 macOS 录屏逐帧测出的切换动画：弹簧参数、弧线路径、与本项目的差别。改 `motion.go`、`flights.go` 的动画前可对照。 |
 | `.codebuddy/plans/` | 之前做过的问题分析（如阴影跳变），排查同类问题前值得一读。 |
 | `start-stage-manager.bat` | 本地一键：先 `--quit` 旧实例，再编译并启动 `build/windows-amd64/StageManagerForWindows.exe`。 |
 

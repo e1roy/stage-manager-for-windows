@@ -41,7 +41,7 @@ var zhHans = Strings{
 	Spacing:      "卡片间距",
 	CardsAt:      "卡片垂直位置",
 	Tilt:         "立体透视",
-	TiltDesc:     "卡片像 macOS 一样侧向转动，悬停时转向你。数值越大越倾斜，0 为关闭。",
+	TiltDesc:     "卡片像 macOS 一样侧向转动。数值越大越倾斜，0 为关闭。",
 	TiltOff:      "关闭",
 	DefaultValue: "默认值：%s，点击恢复",
 

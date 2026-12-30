@@ -13,9 +13,10 @@ import (
 // swing a little; what goes out never does, for a bounce on the way out
 // looks like a mistake.
 var (
-	// springFollow is for what finds its place: cards making room, turning
-	// and lifting under the pointer. It is unhurried: a card is large, and
-	// twice as fast it would cross the strip in a few steps wide apart.
+	// springFollow is for what finds its place: cards making room, lifting
+	// under the pointer and turning as they are dragged. It is unhurried: a
+	// card is large, and twice as fast it would cross the strip in a few
+	// steps wide apart.
 	springFollow = spring(12.6, 0.85)
 	// springRetreat brings back what was let go.
 	springRetreat = spring(12.6, 1)

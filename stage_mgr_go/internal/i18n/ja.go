@@ -43,7 +43,7 @@ var ja = Strings{
 	Spacing:      "カードの間隔",
 	CardsAt:      "カードの縦位置",
 	Tilt:         "立体表示",
-	TiltDesc:     "macOS のようにカードを横に傾け、ポインタを重ねると正面を向きます。値が大きいほど傾き、0 でオフになります。",
+	TiltDesc:     "macOS のようにカードを横に傾けます。値が大きいほど傾き、0 でオフになります。",
 	TiltOff:      "オフ",
 	DefaultValue: "デフォルト：%s。クリックで戻します。",
 

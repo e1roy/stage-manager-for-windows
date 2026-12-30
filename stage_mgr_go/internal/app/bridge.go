@@ -17,7 +17,7 @@ import (
 // (redrawRegion), at most once a frame, and all of them, after the
 // window's layout (prepare), when anything may have changed (redraw).
 // What moves frame after frame without changing what is drawn, as a card
-// sliding to its place or turning under the pointer, is better moved by
+// sliding to its place or growing under the pointer, is better moved by
 // MyGo's animated values bound to an element's pose (ui.LivePose), which
 // draw nothing anew; the strip's cards do so.
 //

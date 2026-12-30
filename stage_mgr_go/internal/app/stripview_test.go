@@ -350,6 +350,30 @@ func TestMarksPreviousStage(t *testing.T) {
 	}
 }
 
+// The pointer over a card makes it grow and leaves it turned as it rests, as
+// on macOS; one being dragged turns to face the user.
+func TestHoverGrowsWithoutTurning(t *testing.T) {
+	s, _, tt := testStrip(t)
+	rest, dragged := cardTilts(s.a.settings.Tilt)
+	if rest == 0 || dragged >= rest {
+		t.Fatalf("tilts %v at rest, %v dragged", rest, dragged)
+	}
+	p := centerPt(s.d.layout.cards[0])
+	tt.MoveTo(p)
+	tt.Frame()
+	tt.Advance(2 * time.Second)
+	an := s.d.card("mail").an
+	if an.lift.Target() != cardHoverLift || an.tilt.Target() != rest || an.tilt.Peek() != rest {
+		t.Fatalf("hovered: lift %v, tilt %v→%v, want %v and %v", an.lift.Target(), an.tilt.Peek(), an.tilt.Target(), cardHoverLift, rest)
+	}
+	tt.Press(p, 0)
+	tt.MoveTo(ui.Point{X: p.X, Y: p.Y + 40})
+	tt.Frame()
+	if !s.d.card("mail").dragging || an.tilt.Target() != dragged {
+		t.Fatalf("dragged: tilt target %v, want %v", an.tilt.Target(), dragged)
+	}
+}
+
 // While the pointer is on a card, a button at its front window's top right
 // turns red under the pointer and closes the card's windows, rather than
 // the card taking the click.

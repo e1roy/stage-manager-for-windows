@@ -41,7 +41,7 @@ var en = Strings{
 	Spacing:      "Card spacing",
 	CardsAt:      "Vertical position",
 	Tilt:         "3D perspective",
-	TiltDesc:     "Cards turn sideways as on macOS and face you when hovered. Higher values tilt them more; 0 turns it off.",
+	TiltDesc:     "Cards turn sideways as on macOS. Higher values tilt them more; 0 turns it off.",
 	TiltOff:      "Off",
 	DefaultValue: "Default: %s. Click to restore.",
 
