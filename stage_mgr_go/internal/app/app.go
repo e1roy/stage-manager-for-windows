@@ -794,6 +794,9 @@ func (a *App) refresh() {
 		a.drag = nil
 	}
 	dragging := a.drag != nil
+	// A game or a video in full screen is not to stutter for the sake of
+	// fresher cards, on whichever display they are.
+	full := fullScreen(winapi.Foreground())
 	for _, d := range a.displays {
 		if !a.managed(d) {
 			d.sets, d.onStage = nil, nil
@@ -817,13 +820,14 @@ func (a *App) refresh() {
 		a.arrange(d, groups, now)
 		for _, s := range d.sets {
 			for _, w := range s.stacked() {
-				// Windows on the desktop change; refresh their stills now and then.
+				// Windows on the desktop change; refresh their stills now and
+				// then, but not under an app in full screen.
 				// Not those of the stage's own card: the user is in them, and
 				// a capture makes some apps flash. It keeps the still they left
 				// with, and takes a fresh one as the pointer comes to the strip
 				// (freshenStage).
 				st := a.media.still(w.HWND)
-				stale := st == nil || (!a.hidden(w) && !s.staged && time.Since(st.at) > 5*time.Second)
+				stale := st == nil || (!full && !a.hidden(w) && !s.staged && time.Since(st.at) > 5*time.Second)
 				if stale && time.Since(a.media.tried[w.HWND]) > 3*time.Second {
 					want = append(want, w.HWND)
 				}
