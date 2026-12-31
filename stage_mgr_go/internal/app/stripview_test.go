@@ -509,3 +509,125 @@ func TestStripHitsAfterSlideIn(t *testing.T) {
 		t.Fatal("the pointer on a card is not over the strip")
 	}
 }
+
+// giveWay has the card of notes give way to that of another app, whose
+// windows fly into it, as a switch does once it commits.
+func giveWay(s *strip, tt *ui.Tester) {
+	s.d.sets[1] = newSet(groupsOfApps("other"))
+	s.d.landing["other"] = true
+	frame(tt)
+}
+
+// A card that gives way to another with the button down on it leaves the
+// click to the one in its place, which the user sees there as they let go.
+func TestClickGoesToTheCardInPlace(t *testing.T) {
+	press := func(t *testing.T) (*strip, *[]request, *ui.Tester, ui.Point) {
+		s, got, tt := testStrip(t)
+		p := centerPt(s.d.layout.cards[1])
+		tt.MoveTo(p)
+		frame(tt)
+		tt.Press(p, 0)
+		frame(tt)
+		return s, got, tt, p
+	}
+	for _, c := range []struct {
+		name string
+		by   []float32 // how far below where it went down the pointer goes
+		want []request
+	}{
+		{"let go where it went down", nil, []request{{actPick, "other"}}},
+		{"held by an unsteady hand", []float32{3}, []request{{actPick, "other"}}},
+		{"moved on over the card", []float32{20}, nil},
+		{"moved away and back", []float32{20, 0}, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, got, tt, p := press(t)
+			giveWay(s, tt)
+			at := p
+			for _, by := range c.by {
+				at.Y = p.Y + by
+				tt.MoveTo(at)
+				frame(tt)
+			}
+			tt.Release(at)
+			frame(tt)
+			if !slices.Equal(*got, c.want) {
+				t.Errorf("requests %v, want %v", *got, c.want)
+			}
+		})
+	}
+	t.Run("let go over another card", func(t *testing.T) {
+		s, got, tt, _ := press(t)
+		giveWay(s, tt)
+		tt.Release(centerPt(s.d.layout.cards[0]))
+		frame(tt)
+		if len(*got) != 0 {
+			t.Errorf("requests %v, want none", *got)
+		}
+	})
+	t.Run("pressed on the close button", func(t *testing.T) {
+		s, got, tt := testStrip(t)
+		tt.MoveTo(centerPt(s.d.layout.cards[1]))
+		tt.Frame()
+		tt.Advance(time.Second)
+		tt.Frame()
+		r, ok := tt.Find(s.a.tr().CloseWindow)
+		if !ok {
+			t.Fatal("no close button")
+		}
+		tt.MoveTo(centerPt(r))
+		tt.Frame()
+		tt.Press(centerPt(r), 0)
+		tt.Frame()
+		giveWay(s, tt)
+		tt.Release(centerPt(r))
+		frame(tt)
+		if len(*got) != 0 {
+			t.Errorf("requests %v, want none", *got)
+		}
+	})
+}
+
+// A card that windows land in under the resting pointer stays as it is till
+// their flights are gone and the pointer moves, but takes clicks.
+func TestLandedCardWaitsForThePointer(t *testing.T) {
+	s, got, tt := testStrip(t)
+	p := centerPt(s.d.layout.cards[1])
+	tt.MoveTo(p)
+	frame(tt)
+	s.a.hold = holdSwitch
+	giveWay(s, tt)
+	still := func(when string) {
+		t.Helper()
+		for range 3 {
+			tt.Advance(100 * time.Millisecond)
+			frame(tt)
+		}
+		an := s.d.card("other").an
+		if an.lift.Target() != 1 || an.lift.Peek() != 1 || an.close.Target() != 0 || an.label.Target() != 0 {
+			t.Fatalf("%s: lift %v, close button %v, name %v", when, an.lift.Peek(), an.close.Target(), an.label.Target())
+		}
+	}
+	still("in the air")
+	clear(s.d.landing)
+	still("landed, the flights still over it")
+	tt.MoveTo(ui.Point{X: p.X, Y: p.Y + 5})
+	still("moved under them")
+	tt.MoveTo(p)
+	s.a.hold = holdNone
+	still("the flights gone")
+	tt.MoveTo(ui.Point{X: p.X + 1, Y: p.Y + 1})
+	still("hardly moved")
+	tt.ClickAt(p)
+	tt.Frame()
+	if len(*got) != 1 || (*got)[0] != (request{actPick, "other"}) {
+		t.Fatalf("clicked: requests %v", *got)
+	}
+	// By itself, with no redraw from elsewhere.
+	tt.MoveTo(ui.Point{X: p.X, Y: p.Y + 5})
+	tt.Frame()
+	tt.Frame()
+	if an := s.d.card("other").an; an.lift.Target() != cardHoverLift {
+		t.Fatalf("the pointer moved, yet the card is to lift to %v", an.lift.Target())
+	}
+}

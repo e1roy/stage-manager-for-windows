@@ -35,7 +35,16 @@ type cardState struct {
 	// shook when the stage's card was last shaken (shakeGap).
 	over  bool
 	shook time.Time
+	// quiet is set as windows fly into the card, until they are gone from the
+	// flight layer and the pointer moved from quietAt, where it was as they
+	// flew: till then the pointer over the card is no news to it.
+	quiet   bool
+	quietAt ui.Point
 }
+
+// stirred is how far, in DIPs, the pointer has to go to count as moved, and
+// not only as held by a hand that clicks.
+const stirred = 3
 
 type follow int8
 
@@ -823,6 +832,16 @@ func (s *strip) cardBody(key string, an *cardAnims) {
 		st.moved = false
 	}
 
+	// The windows that just left the stage most often land right under the
+	// pointer, which clicked the card they take the place of. Lifted as they
+	// land, the card would grow under the flight still over it, and jump out
+	// from behind it as that goes. It takes clicks all the same.
+	if landing {
+		st.quiet, st.quietAt = true, v.at
+	} else if st.quiet && !a.busy() && strayed(v.at, st.quietAt, stirred) {
+		st.quiet = false
+	}
+
 	// A card being landed in holds still for its flights, but takes clicks:
 	// one turns them back. While a card is dragged, the others take no
 	// notice of the pointer passing over them as they make room: they
@@ -833,7 +852,7 @@ func (s *strip) cardBody(key string, an *cardAnims) {
 	// Files dragged onto it from another app light it up as the pointer
 	// does, which they keep from it (filedrag.go).
 	files := s.files.card == key && !g.staged
-	hovered := (st.dragging || (on || files) && a.cardDrag == nil) && !landing
+	hovered := (st.dragging || (on && !st.quiet || files) && a.cardDrag == nil) && !landing
 	// The pointer coming onto the stage's card shakes it too, as a click
 	// does: it has nothing to bring, and it says so before the click that
 	// would ask. The shake moves the card from under the pointer and back, so
@@ -849,9 +868,9 @@ func (s *strip) cardBody(key string, an *cardAnims) {
 	// it does not lift it, nor takes the pictures of its windows,
 	// which the user is in; held and moved, it is a card like the others.
 	live := hovered && (!g.staged || st.dragging)
-	if live && !st.dragging {
-		// A switch may follow: take the pictures its flights need now, at
-		// the size the card cannot show.
+	if (on || files) && !st.dragging && a.cardDrag == nil && !landing && !g.staged && !(st.quiet && a.busy()) {
+		// A switch may follow, the card lifted or quiet: take the pictures
+		// its flights need now, at the size the card cannot show.
 		a.media.preview(g.windows)
 	}
 	// The pointer over a card does not turn it, as on macOS: it only grows.
@@ -915,7 +934,13 @@ func (s *strip) cardBody(key string, an *cardAnims) {
 		return p
 	}
 	t.cursor = cursor
+	t.slot = true
 	t.click = click
+	t.move = func() {
+		if st.quiet && !a.busy() && strayed(v.at, st.quietAt, stirred) {
+			v.redrawRegion(cardRegion(key))
+		}
+	}
 	t.menu = func(m *ui.Menu) { s.cardMenu(m, g) }
 	t.drag = func(dx, dy float32) { s.dragCard(g, st, an, box, dx, dy) }
 	t.release = func(canceled bool) {

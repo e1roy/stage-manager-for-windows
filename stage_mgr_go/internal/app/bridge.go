@@ -65,6 +65,10 @@ type surface struct {
 	over, down any
 	button     int
 	mods       ui.Modifiers
+	// pressAt is where the button went down, and stayed tells that it did
+	// on a slot (hit.slot) and that the pointer has not left the place since.
+	pressAt ui.Point
+	stayed  bool
 	// dragAt is where the pointer was as the last drawing read a drag
 	// (dragged), from where the button went down.
 	dragAt ui.Point
@@ -121,6 +125,14 @@ type hit struct {
 	// pointer is: handlers, which may move what animated values move.
 	drag    func(dx, dy float32)
 	release func(canceled bool)
+	// move, if set, runs as the pointer moves over it with no button down.
+	move func()
+	// slot marks one of a row of targets that give way to each other, as the
+	// card of the windows coming on the stage does to that of those leaving
+	// it. Should that happen between a press and its release, the pointer
+	// staying where it is, the click is the one's that is there by then: it
+	// would be lost otherwise, the one pressed being gone.
+	slot bool
 	// cursor is the pointer's shape over it.
 	cursor style.CursorShape
 }
@@ -498,7 +510,21 @@ func (v *surface) overTo(key any) {
 func (v *surface) point(p ui.Point) {
 	v.at = p
 	v.overTo(v.overAt(p))
+	if h := v.find(v.over); h != nil && h.move != nil {
+		h.move()
+	}
 }
+
+// strayed reports whether p is further from q than a hand holding the mouse
+// still moves it: a card pressed is dragged from there on (strip.drag).
+func strayed(p, q ui.Point, by float32) bool {
+	dx, dy := p.X-q.X, p.Y-q.Y
+	return dx*dx+dy*dy > by*by
+}
+
+// dragSlop is how far, in DIPs, the pointer goes with the button down before
+// a click becomes a drag.
+const dragSlop = 8
 
 // repoint finds what the pointer, resting, is over, as the targets moved
 // under it.
@@ -511,6 +537,7 @@ func (v *surface) pointer(ev ui.PointerEvent) {
 		v.at, v.in, v.dragAt = p, true, p
 		h := v.hitAt(p)
 		v.down, v.button, v.mods = nil, ev.Button, ev.Mods
+		v.pressAt, v.stayed = p, h != nil && h.slot
 		if h != nil {
 			v.down = h.key
 			v.overTo(h.key)
@@ -527,6 +554,7 @@ func (v *surface) pointer(ev ui.PointerEvent) {
 		if v.down != nil {
 			// A drag: the target pressed follows it.
 			v.at = p
+			v.stayed = v.stayed && !strayed(p, v.pressAt, dragSlop)
 			v.overTo(v.overAt(p))
 			if h := v.find(v.down); h != nil && h.drag != nil && v.button == 0 {
 				dx, dy := p.X-v.dragAt.X, p.Y-v.dragAt.Y
@@ -547,8 +575,10 @@ func (v *surface) pointer(ev ui.PointerEvent) {
 		if h := v.find(down); h != nil && h.release != nil && v.button == 0 {
 			h.release(ev.Kind == ui.PointerCancel)
 		}
-		if ev.Kind == ui.PointerRelease && down != nil && v.button == 0 && over == down {
-			if h := v.find(down); h != nil && h.click != nil {
+		if ev.Kind == ui.PointerRelease && down != nil && v.button == 0 {
+			h := v.find(over)
+			heir := h != nil && h.slot && v.stayed && !strayed(p, v.pressAt, dragSlop)
+			if h != nil && h.click != nil && (over == down || heir) {
 				h.click(v.mods)
 			}
 		}

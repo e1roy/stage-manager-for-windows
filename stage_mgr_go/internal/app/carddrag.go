@@ -271,7 +271,7 @@ func (s *strip) drag(g *set, st *cardState, dx, dy float32) {
 	st.dx += dx
 	st.dy += dy
 	if !st.dragging {
-		if st.dx*st.dx+st.dy*st.dy <= 64 {
+		if !strayed(ui.Point{X: st.dx, Y: st.dy}, ui.Point{}, dragSlop) {
 			return
 		}
 		st.dragging, st.moved = true, true

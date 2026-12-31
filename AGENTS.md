@@ -117,7 +117,7 @@ stage_mgr_go/
 
 1. 触发：点卡片 → `stripview` 调 `a.request(actPick…)`；Alt+Tab/任务栏 → `events.onWinEvent` → `onForeground` → `settleForeground`；点壁纸 → `switchStage(d, nil, …)`。
 2. `switch.go: switchStage` 算出 departing / arriving 窗口。若舞台已被占着（`a.busy()`：`a.hold` 是 `holdSwitch` 或 `holdOverview`），新请求放进 `a.queued` 并 `flights.interrupt`，空中的窗口带着当前速度掉头，不等待。
-3. `media.capture` 在 goroutine 里给离场窗口拍静帧（带超时，卡死的应用不会拖住切换），完成后回主线程。
+3. `media.depart` 备好静帧：离场窗口有旧静帧就直接用它起飞，过期的（`staleAfter`）在后台重拍，拍到后飞行画面和卡片原地换新；只有完全没有静帧的窗口才等，最多 150ms（卡死的应用不会拖住切换）。
 4. 更新模型 `d.model.Switch` → `arrange` 重建 `d.sets` / `d.onStage` → `flights.run` 开始飞行。
 5. `handover` 的回调在飞行中交接真实窗口：`takeOff`（停放离场窗口、激活到场窗口）→ `land`（放回到场窗口）→ `stop`/`done`（收尾，`runQueued` 执行排队的切换）。
 
@@ -173,6 +173,8 @@ stage_mgr_go/
   - 显示整屏的飞行层要 10–15ms（首次约 50ms），隐藏也要约 10ms：飞行层空了以后留 2 秒（`layerLinger`），启动时、拖卡片开始时提前显示（`standBy`），别在动画进行中显示。
   - 拖卡片时别让其他卡片响应悬停（会按原尺寸截图）；侧边栏内排序时卡片留在侧边栏窗口里画，只有拖出去（加入舞台、去另一台显示器）才交给飞行层。
   - 高分屏上原尺寸截图很大，设置里的“高分屏上减轻动画负担”（`LightFlights`，默认开）按 100% 缩放的清晰度截飞行用的图。
+- 点击到起飞之间不要等：切换在 `commit` 之前侧边栏还是旧的，这时再点会点到旧卡片。以前离场窗口的静帧超过 2 秒就等重拍，5K 屏上的实测每次都等满 150ms 超时，最后还是用旧图。按下和松开之间卡片换成了另一张（`hit.slot`）、指针没离开原处时，点击算给现在那张，否则这次点击会丢。
+- 飞行落进指针下的卡片时，卡片不能马上响应悬停（`cardState.quiet`）：飞行画面还要在上面盖 `landingDelay`，底下的卡片先放大，飞行画面一撤就会“跳一下、弹出来”。等舞台空闲（`busy` 为假）并且指针移动超过 `stirred` 才放大，期间照常响应点击。
 - 拍静帧（`PrintWindow` + `PW_RENDERFULLCONTENT`）会让部分应用闪一下，已确认的有 JetBrains IDE。IDEA 打开“查找引用”等弹窗时，前台会先切到弹窗（`SunAwtWindow`），约 10ms 后又切回主窗口（`SunAwtFrame`）。`events.go: onForeground` 原来会把主窗口当成“刚离开的窗口”去拍静帧，导致每次打开弹窗都闪。现在焦点只在同一进程内移动时不拍（`sameProcess`）。以后新增拍照时机时，不要在用户正在用的、舞台上的窗口上随便拍；`STAGEMANAGER_DEBUG` 下每次拍照都会记一行 `capture [...]`，可以用来排查。
 - “侧边栏显示所有舞台”（`settings.AllStages`，默认关）：`stage.Display.Keep` 打开后，台前的应用也是侧边栏里的一张卡片（`set.staged`），切换时离场的应用回自己的槽位、不再占被点卡片的槽位，新应用追加在最下面；台前那张卡片画成“幽灵”（`StagedOpacity` 不透明度、`StagedGray` 灰度，由 `stripview.go` 的 `card` 画）。注意：①`d.sets` 此时包含台前的卡片，凡是“侧边栏里等待的卡片”的逻辑要用 `d.waiting()` 或跳过 `staged`（概览、浮动模式显示条件、周期性刷新静帧都已处理）；②台前窗口的静帧不能周期性重拍（会让 JetBrains 之类的应用闪），只靠离场时拍的那张和指针靠近侧边栏时的 `freshenStage`；③离场卡片的槽位可能在可视区外，`reveal` 在飞行前滚到它（`layout.go: scrollTo`）；④（徽章）MyGo 在倾斜的父层里再反向旋转不会抵消，所以对钩徽章不放进窗口层，而是自己算位置（`turnedPoint`）、自己转半个角；⑤MyGo 的 `Opacity` 是逐图形相乘，叠放的窗口会互相透出来，所以“幽灵”的窗口层用 `Cache()` 当成一张图再整体淡出；`Grayscale()` 只有开关，没有程度，所以灰度是在原图上叠一张灰度副本、按 `StagedGray` 设不透明度；⑥拆开台前的组（`App.split`）不能先改模型再切换：切换可能被丢弃（显示器不归我们管）或被后来的请求接管，模型里舞台就碎成几张“幽灵”卡片。所以 `Split` 跟着请求走（`switchRequest.split`），在 `commit` 里和 `Switch` 同一刻生效；离场的应用从 `heading(d)` 里去掉，正在加入舞台的应用照样加入；⑦点卡片切换（`pick` 发出带 `picked` 的请求）在 `commit` 时记下 `display.pickedAt` 和当时的舞台 `display.picked`，别的方式切换清空它；`StagedBack`（秒，默认 10，0 为关闭）内、舞台仍是那时的舞台，点台前卡片改为 `actPick` 上一个舞台（`switch.go: backTo`），否则照旧震动；期间指针移上去不震动、光标是手形，到点时 `v.after` 补一帧让光标恢复。飞行动画与窗口交接没有自动化测试，改这里要手动验证（见“测试”）。
 - 舞台窗口列表（`lineup.go`）的缩略图是 DWM 画在侧边栏窗口之上的：MyGo 画的 tooltip 和遮罩都盖不住它，位置只能每帧用 `placeThumbs` 同步，隐藏时 `dropThumbs`。小框的底色靠 `winapi.CaptureScreen` 读 DWM 合成后的屏幕（不要用 `PrintWindow`，那会让应用重画、闪）；侧边栏不在屏幕上、飞行中、概览中不取色，锁屏时读到纯色就保留旧色。
