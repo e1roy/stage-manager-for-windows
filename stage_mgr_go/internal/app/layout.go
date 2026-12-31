@@ -17,7 +17,7 @@ import (
 // card peek out toward the stage.
 const (
 	stripPadLeft    = 18
-	stripPadRight   = 22
+	stripPadRight   = 12 // a turned card shows narrower than its place, which adds to this; a flat one still has room to grow under the pointer and shake
 	stripMargin     = 28
 	minCardScale    = 0.46
 	tiltStep        = 4 // degrees a resting card turns for each step of the tilt setting: the default 6 turns it 24°

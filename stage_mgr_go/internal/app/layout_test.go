@@ -95,7 +95,7 @@ func TestCardsKeepClearOfFooter(t *testing.T) {
 		if d := (button.X + button.W/2) - (cards.X + cards.W/2); d > 0.01 || d < -0.01 {
 			t.Fatalf("panel %+v is not centered under the cards %+v", button, cards)
 		}
-		if r := footerButton(200, height, p, true); r.X+r.W > 200-stripPadLeft+0.01 || r.X < button.X {
+		if r := footerButton(200, height, p, true); r != mirror(button, ui.Rect{W: 200}) {
 			t.Fatalf("the panel of a strip on the right %+v does not mirror %+v", r, button)
 		}
 	}

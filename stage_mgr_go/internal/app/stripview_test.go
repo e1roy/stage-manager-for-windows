@@ -84,9 +84,10 @@ func TestRightStripDragsLeftToStage(t *testing.T) {
 		s, got, tt := testStrip(t)
 		s.a.settings.Sides = map[string]settings.Side{s.d.mon.Device: settings.Right}
 		frame(tt)
-		x, y := center(s.d.layout.cards[0])
-		if x < 100 {
-			t.Fatalf("a card of a strip on the right at %v", x)
+		card := s.d.layout.cards[0]
+		x, y := center(card)
+		if edge := s.d.viewW - stripPadLeft; card.X+card.W < edge-0.01 || card.X+card.W > edge+0.01 {
+			t.Fatalf("a card of a strip on the right ends at %v, want %v", card.X+card.W, edge)
 		}
 		tt.MoveTo(ui.Point{X: x, Y: y})
 		tt.Frame()
