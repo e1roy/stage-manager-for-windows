@@ -18,13 +18,8 @@
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4" alt="Windows 10/11">
 </p>
 
-<p align="center">
-  <img src="docs/screenshot.png" width="100%" alt="One app in the middle of the screen, the rest tucked away on the left">
-</p>
+https://github.com/user-attachments/assets/f4daac9c-b26c-4e96-9bc8-a819a0c0be8e
 
-<p align="center">
-  <a href="https://github.com/user-attachments/assets/d7c72abf-a951-44b9-9254-7b855a17b556">▶ Watch the demo</a>
-</p>
 
 macOS Stage Manager, recreated on Windows right down to how switching feels.
 
