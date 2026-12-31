@@ -18,13 +18,7 @@
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4" alt="Windows 10/11">
 </p>
 
-<p align="center">
-  <img src="docs/screenshot.png" width="100%" alt="一个应用在屏幕中央，其余收在左侧">
-</p>
-
-<p align="center">
-  <a href="https://github.com/user-attachments/assets/d7c72abf-a951-44b9-9254-7b855a17b556">▶ 观看演示视频</a>
-</p>
+https://github.com/user-attachments/assets/f4daac9c-b26c-4e96-9bc8-a819a0c0be8e
 
 在 Windows 上还原 macOS 的台前调度，连切换的手感也向 Mac 看齐。
 
