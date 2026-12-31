@@ -98,7 +98,7 @@ var overviewNext = [...][]overviewPhase{
 	ovHolding:  {ovOpening, ovHidden},
 	ovOpening:  {ovOpen, ovClosing},
 	ovOpen:     {ovClosing},
-	ovClosing:  {ovLanding},
+	ovClosing:  {ovLanding, ovOpening}, // called back mid-way (turn)
 	ovLanding:  {ovLanded},
 	ovLanded:   {ovHidden},
 }
@@ -158,6 +158,9 @@ type ovTile struct {
 	fromOp, toOp float32
 	fromSh, toSh shade
 	home         bool // it closes onto the desktop rather than into a card
+	// free is a window the stages leave alone, an exception's or one always
+	// on top: it goes back to where it was, whatever comes on the stage.
+	free bool
 	// closing is set once its close button asked the window to close: the
 	// tile fades out and takes the pointer no more.
 	closing bool
@@ -171,7 +174,10 @@ func (t *ovTile) at(g glide, e float64) (pose, float32, shade) {
 
 // overview spreads out every window of one display at once, side by side
 // over the dimmed desktop, as Mission Control does on macOS: the windows on
-// the stage and those of the strip's cards fly out to their places. A click
+// the stage and those of the strip's cards fly out to their places, and so
+// do those Stage Manager does not arrange, the exceptions' and the ones
+// always on top. The minimized ones, which are nowhere, fade in, as Task
+// View shows them. A click
 // on one puts its app on the stage, as a click on its card does, and every
 // window flies to where that leaves it; a click elsewhere, Escape, or going
 // to another window sends them all back. It runs as a switch does, the app
@@ -196,7 +202,9 @@ type overview struct {
 	// dark the desktop is and how much the icons show.
 	spreadFrom, spreadTo float32
 	badges               []badge     // the icons of the cards windows close into
-	prev                 winapi.HWND // the window in front as it opened
+	prev                 winapi.HWND // the window to go back to: in front as it opened, or picked since
+	picked               winapi.HWND // the window last picked, which holds though it is called back (turn)
+	gone                 time.Time   // when it last hid, having closed
 	focus                winapi.HWND // the window activated as it closes
 	gen                  int         // counts its courses, for timers to tell theirs
 	frames               frameStats  // as it opens or closes, for the debug log
@@ -281,6 +289,10 @@ func (a *App) overviewDone(d *display) {
 	}
 	a.letGo(holdOverview)
 	a.ended(d)
+	if ds := a.again; ds != nil {
+		a.again = nil
+		a.openOverviews(ds, time.Now())
+	}
 }
 
 // closeOverviews sends back the windows of every overview, as Task View
@@ -299,6 +311,46 @@ func (a *App) closeOverviews(pick *ovTile) {
 		}
 		o.close(t)
 	}
+	if pick != nil {
+		// Called back, they return to the window picked.
+		for _, o := range a.overviews() {
+			o.prev = pick.w.HWND
+		}
+	}
+}
+
+// reopen calls back the overviews on displays ds while they close, and
+// reports whether any did: asked for again, they must not wait till every
+// window is home. Those still flying turn where they are. Once some land,
+// the real windows are changing places with them: they open anew right
+// after, all together.
+func (a *App) reopen(ds []*display) bool {
+	ovs := a.overviews()
+	if len(ovs) == 0 || slices.ContainsFunc(ovs, func(o *overview) bool { return !o.phase.closing() }) {
+		return false
+	}
+	ds = slices.DeleteFunc(slices.Clone(ds), func(d *display) bool { return !a.live(d) || d.strip == nil })
+	if len(ds) == 0 {
+		return true
+	}
+	if slices.ContainsFunc(ds, func(d *display) bool { return d.ov == nil || d.ov.phase != ovClosing }) {
+		debugf("overviews open again once they landed")
+		a.again = ds
+		return true
+	}
+	debugf("overviews turn back on %d displays", len(ds))
+	fg := winapi.Foreground()
+	for _, d := range ds {
+		if fg != 0 && !a.overviewWindow(fg) {
+			// They closed as the user went to another window.
+			d.ov.prev = catalog.RootOwner(fg)
+		}
+		d.ov.turn()
+	}
+	if !a.overviewWindow(fg) {
+		winapi.Activate(ds[0].ov.hwnd)
+	}
+	return true
 }
 
 // openOverview spreads out the windows of display d, asked for at asked.
@@ -309,7 +361,7 @@ func (a *App) openOverview(d *display, asked time.Time) {
 // openOverviews spreads out the windows of the displays given, an overview
 // on each, as Windows' Task View does on every display at once.
 func (a *App) openOverviews(ds []*display, asked time.Time) {
-	if a.quitting || !a.ready {
+	if a.quitting || !a.ready || a.reopen(ds) {
 		return
 	}
 	var want []*display
@@ -333,30 +385,84 @@ func (a *App) openOverviews(ds []*display, asked time.Time) {
 		return
 	}
 	a.listWindows()
+	all := a.cat.All()
 	debugf("overviews open on %d displays", len(want))
 	for _, d := range want {
-		a.openOverviewOn(d)
+		a.openOverviewOn(d, all)
 	}
 }
 
-// openOverviewOn starts the overview of display d, its windows' stills being
-// taken meanwhile.
-func (a *App) openOverviewOn(d *display) {
-	groups := a.groupsOf(d)
-	a.arrange(d, groups, time.Now())
-	var stage []catalog.Window
-	for _, g := range d.onStage {
-		stage = append(stage, g.windows...)
+// overviewWindows are the windows the overview of display d shows, as
+// arranged, of all there are, front first: those on the desktop, whether on
+// the stage or none of its business, those of the cards, and the minimized.
+func (a *App) overviewWindows(d *display, all []catalog.Window) []catalog.Window {
+	arranged := map[winapi.HWND]bool{}
+	for _, w := range a.windows {
+		arranged[w.HWND] = true
 	}
-	slices.SortStableFunc(stage, frontFirst)
-	ws := stage
+	var desk, cards, iconic []catalog.Window
+	for _, g := range d.onStage {
+		desk = append(desk, g.windows...)
+	}
 	for _, s := range d.sets {
 		// The stage's own card, in a strip that lists it, has windows
 		// counted above.
 		if !s.staged {
-			ws = append(ws, s.windows...)
+			cards = append(cards, s.windows...)
 		}
 	}
+	// One z-order for them all, for those that come home to keep it.
+	z := map[winapi.HWND]int{}
+	for i, w := range all {
+		z[w.HWND] = i
+		switch {
+		case arranged[w.HWND] || a.displayOf(w) != d:
+		case w.Iconic:
+			iconic = append(iconic, w)
+		default:
+			desk = append(desk, w)
+		}
+	}
+	ws := slices.Concat(desk, cards, iconic)
+	for i := range ws {
+		if at, ok := z[ws[i].HWND]; ok {
+			ws[i].Z = at
+		}
+	}
+	slices.SortStableFunc(ws[:len(desk)], frontFirst)
+	return ws
+}
+
+// leftAlone reports whether the stages leave window w alone. So they do one
+// minimized whose program Windows does not tell, as that of a suspended
+// UWP app: once it is back it is known, and followed as any that comes in
+// front.
+func (a *App) leftAlone(w catalog.Window) bool {
+	return w.Floating || a.settings.Companion(w.Exe) || w.Iconic && w.Exe == ""
+}
+
+// joinGroups adds the window w, minimized, to the group of its app, or makes
+// one of it: about to come back, it counts among the windows of the display.
+func joinGroups(groups []*group, w catalog.Window, name string) []*group {
+	for i, g := range groups {
+		if g.app == w.App {
+			// A copy: the cards hold the group as it is.
+			g := *g
+			g.windows = append([]catalog.Window{w}, g.windows...)
+			groups = slices.Clone(groups)
+			groups[i] = &g
+			return groups
+		}
+	}
+	return append(slices.Clone(groups), &group{app: w.App, name: name, windows: []catalog.Window{w}, z: len(groups)})
+}
+
+// openOverviewOn starts the overview of display d, its windows' stills being
+// taken meanwhile.
+func (a *App) openOverviewOn(d *display, all []catalog.Window) {
+	groups := a.groupsOf(d)
+	a.arrange(d, groups, time.Now())
+	ws := a.overviewWindows(d, all)
 	if len(ws) == 0 {
 		debugf("overview %s: no windows", d.mon.Device)
 		return
@@ -372,10 +478,16 @@ func (a *App) openOverviewOn(d *display) {
 	// fresh stills, at the size they show.
 	// The others' may have to be unpacked.
 	var shoot, wake []winapi.HWND
+	fresh := time.Second
+	if time.Since(o.gone) < 500*time.Millisecond {
+		// Opened again right away: the windows were off the desktop since the
+		// last stills, and had no time to change.
+		fresh = 5 * time.Second
+	}
 	for _, w := range ws {
 		a.media.icon(w)
 		st := a.media.still(w.HWND)
-		if !a.hidden(w) && (st == nil || time.Since(st.at) > time.Second) {
+		if !w.Iconic && !a.hidden(w) && (st == nil || time.Since(st.at) > fresh) {
 			shoot = append(shoot, w.HWND)
 		} else {
 			wake = append(wake, w.HWND)
@@ -396,6 +508,9 @@ func (o *overview) begin(ws []catalog.Window) {
 	if !a.live(d) || d.strip == nil {
 		o.to(ovHidden)
 		o.d = nil
+		// Opened again right after it closed, its window may still be out.
+		o.win.Hide()
+		o.idle.hid()
 		a.overviewDone(d)
 		return
 	}
@@ -424,7 +539,7 @@ func (o *overview) begin(ws []catalog.Window) {
 			fg = s.prev
 		}
 	}
-	o.prev, o.focus = catalog.RootOwner(fg), 0
+	o.prev, o.focus, o.picked = catalog.RootOwner(fg), 0, 0
 	front := map[string]winapi.HWND{}
 	for _, s := range d.sets {
 		for _, g := range s.apps {
@@ -436,15 +551,15 @@ func (o *overview) begin(ws []catalog.Window) {
 	items := make([]overviewItem, len(ws))
 	o.tiles = make([]ovTile, len(ws))
 	for i, w := range ws {
-		t := ovTile{w: w, ov: o, name: a.cat.Name(w), icon: a.media.cachedIcon(w), originOp: 1, border: float64(winapi.FrameBorder(w.HWND))}
-		if st := a.media.still(w.HWND); st != nil {
-			t.still = st.fly
-			if t.still == nil {
-				t.still = st.card
-			}
-		}
-		if !a.hidden(w) {
-			t.origin, t.parks = poseOf(w.Frame), true
+		t := ovTile{w: w, ov: o, name: a.cat.Name(w), icon: a.media.cachedIcon(w), originOp: 1, border: float64(winapi.FrameBorder(w.HWND)), free: a.leftAlone(w)}
+		t.still = a.media.picture(w.HWND)
+		if w.Iconic {
+			// It fades in where it shows (below).
+			t.origin, t.originOp, t.originSh = poseOf(a.home(w)), 0, overviewShade
+		} else if !a.hidden(w) {
+			// One in full screen that is not Stage Manager's stays under the
+			// overview: a game may not take being moved.
+			t.origin, t.parks = poseOf(w.Frame), !t.free || !fullScreen(w.HWND)
 			app := appShadow(w)
 			t.originSh = ownShade(castsShadow(w.HWND), app, w.HWND == fg && looksActive(w.HWND, fg, app), squareness(w.HWND))
 		} else if p, ok := cards[w.HWND]; ok {
@@ -474,6 +589,9 @@ func (o *overview) begin(ws []catalog.Window) {
 	for i := range o.tiles {
 		t := &o.tiles[i]
 		t.slot = o.screen(slots[i])
+		if t.w.Iconic {
+			t.origin = faded(t.slot)
+		}
 		t.from, t.fromOp, t.fromSh = t.origin, t.originOp, t.originSh
 		t.to, t.toOp, t.toSh = t.slot, 1, overviewShade
 		t.vel = launch(t.from, t.to, overviewTime)
@@ -505,6 +623,29 @@ func (o *overview) begin(ws []catalog.Window) {
 			o.abort()
 		}
 	})
+}
+
+// fillStills gives the windows shown as a plain pane their still, once it
+// came: an app just restored, or busy, may draw its window later than the
+// overview waits for.
+func (o *overview) fillStills() {
+	for i := range o.tiles {
+		t := &o.tiles[i]
+		if t.still != nil {
+			continue
+		}
+		if t.still = o.a.media.picture(t.w.HWND); t.still != nil {
+			debugf("overview: the still of %x came late", t.w.HWND)
+			o.v.redraw()
+		}
+	}
+}
+
+// faded is where a window at p in the overview comes from, or goes, when it
+// is nowhere else on the screen: right there, a little smaller, as it fades.
+func faded(p pose) pose {
+	const k = 0.9
+	return pose{x: p.x + p.w*(1-k)/2, y: p.y + p.h*(1-k)/2, w: p.w * k, h: p.h * k}
 }
 
 // takeOff parks the windows the overview covers once it shows them where
@@ -539,6 +680,62 @@ func (o *overview) spread(e float64) float32 {
 	return o.spreadFrom + (o.spreadTo-o.spreadFrom)*float32(e)
 }
 
+// halt stops the move the overview is on where it is, for its windows to go
+// on from there at the speed they have, and returns when the next move
+// begins: now, if they are in the air, or with its first frame (zero).
+func (o *overview) halt(now time.Time) (start time.Time) {
+	g := o.glide(now)
+	e := g.eased(!o.turned)
+	for i := range o.tiles {
+		t := &o.tiles[i]
+		vel := g.velocity(t.from, t.vel, t.to)
+		t.from, t.fromOp, t.fromSh = t.at(g, e)
+		t.vel = vel
+	}
+	o.spreadFrom = o.spread(e)
+	if o.phase.moving() && !o.start.IsZero() {
+		start = now
+	}
+	o.turned = !start.IsZero()
+	return start
+}
+
+// setOff has the windows leave on the move they were given, from rest unless
+// they are in the air already.
+func (o *overview) setOff(start time.Time) {
+	if !o.turned {
+		for i := range o.tiles {
+			t := &o.tiles[i]
+			t.vel = launch(t.from, t.to, overviewTime)
+		}
+	}
+	o.start = start
+	o.gen++
+	o.v.redraw()
+}
+
+// turn spreads the overview out again as it closes: its windows turn where
+// they are. The real ones are still off the desktop. A window picked stays
+// so: its app has the stage.
+func (o *overview) turn() {
+	if o.phase != ovClosing {
+		return
+	}
+	start := o.halt(time.Now())
+	o.to(ovOpening)
+	o.spreadTo, o.badges = 1, nil
+	for i := range o.tiles {
+		t := &o.tiles[i]
+		if t.closing {
+			// Its window closed: it stays out of sight.
+			t.to, t.toOp, t.toSh = coast(t.from, t.vel, overviewTime), 0, t.fromSh
+			continue
+		}
+		t.to, t.toOp, t.toSh = t.slot, 1, overviewShade
+	}
+	o.setOff(start)
+}
+
 // close sends the windows back. With pick, its app comes onto the stage
 // in place of those there, as a click on its card puts it, and each window
 // flies to where that leaves it: onto the desktop, or into its card. With
@@ -554,30 +751,22 @@ func (o *overview) close(pick *ovTile) {
 		return
 	}
 	now := time.Now()
-	g := o.glide(now)
-	e := g.eased(!o.turned)
-	for i := range o.tiles {
-		t := &o.tiles[i]
-		vel := g.velocity(t.from, t.vel, t.to)
-		t.from, t.fromOp, t.fromSh = t.at(g, e)
-		t.vel = vel
-	}
-	o.spreadFrom, o.spreadTo = o.spread(e), 0
 	// Closed as it still opens, its windows turn where they are, without a
-	// stop: the way back begins now rather than with its first frame.
-	start := time.Time{}
-	if o.phase == ovOpening && !o.start.IsZero() {
-		start = now
-	}
-	o.turned = !start.IsZero()
+	// stop.
+	start := o.halt(now)
+	o.spreadTo = 0
 	o.focus = 0
 	var left []string
 	if pick != nil {
-		o.focus = pick.w.HWND
-		if !d.model.OnStage(pick.w.App) {
+		o.focus, o.picked = pick.w.HWND, pick.w.HWND
+		groups := o.groups
+		if pick.w.Iconic && !pick.free {
+			groups = joinGroups(groups, pick.w, pick.name)
+		}
+		if !pick.free && !d.model.OnStage(pick.w.App) {
 			left = d.model.Stage()
 			d.model.Switch(d.model.SetOf(pick.w.App), now)
-			a.arrange(d, o.groups, now)
+			a.arrange(d, groups, now)
 			// The cards take their new places now, blank, so that those
 			// the windows fly into are there as they land, rather than
 			// slide in after.
@@ -600,7 +789,12 @@ func (o *overview) close(pick *ovTile) {
 			t.home = false
 			continue
 		}
-		t.home = !a.settings.HideInactive || d.model.OnStage(t.w.App)
+		if t.w.Iconic {
+			// Picked now, or before the overview was called back (turn).
+			t.home = t.w.HWND == o.picked
+			continue
+		}
+		t.home = t.free || !a.settings.HideInactive || d.model.OnStage(t.w.App)
 		if !t.home {
 			into = append(into, t.w)
 		}
@@ -634,6 +828,10 @@ func (o *overview) close(pick *ovTile) {
 			t.to, t.toSh = poseOf(a.home(t.w)), ownShade(castsShadow(t.w.HWND), appShadow(t.w), t.w.HWND == o.focus, squareness(t.w.HWND))
 			continue
 		}
+		if t.w.Iconic {
+			t.to, t.toOp, t.toSh = faded(t.slot), 0, overviewShade
+			continue
+		}
 		p, ok := cards[t.w.HWND]
 		if !ok {
 			// No slot of its own in its card: it shrinks into the card's
@@ -646,17 +844,9 @@ func (o *overview) close(pick *ovTile) {
 		}
 		t.to, t.toSh = p, cardShade(float32(p.h/o.scale))
 	}
-	if !o.turned {
-		for i := range o.tiles {
-			t := &o.tiles[i]
-			t.vel = launch(t.from, t.to, overviewTime)
-		}
-	}
 	o.badges = a.flights.landingIcons(d)
 	o.to(ovClosing)
-	o.start = start
-	o.gen++
-	o.v.redraw()
+	o.setOff(start)
 	gen := o.gen
 	after(overviewTime+overviewTimeout, func() {
 		if o.gen == gen && o.phase == ovClosing {
@@ -693,6 +883,13 @@ func (o *overview) land() {
 			winapi.SetTransitionsDisabled(t.w.HWND, true)
 			back = append(back, t.w.HWND)
 			came = append(came, t.w)
+		} else if t.home && winapi.IsIconic(t.w.HWND) {
+			// Picked, it comes back as it is activated, below.
+			winapi.SetTransitionsDisabled(t.w.HWND, true)
+			if t.w.HWND != o.focus {
+				winapi.ShowNoActivate(t.w.HWND)
+			}
+			came = append(came, t.w)
 		}
 	}
 	a.park.Unpark(back...)
@@ -715,11 +912,12 @@ func (o *overview) land() {
 	o.v.redraw()
 	a.livenLater(came)
 	gen := o.gen
-	after(landingDelay, func() {
+	o.uncover(focus, time.Now(), func() {
 		if o.gen != gen {
 			return
 		}
 		o.to(ovHidden)
+		o.gone = time.Now()
 		o.d, o.tiles, o.badges = nil, nil, nil
 		// One last, empty frame, so that it never shows these again.
 		o.v.redraw()
@@ -731,6 +929,20 @@ func (o *overview) land() {
 		})
 		a.overviewDone(d)
 	})
+}
+
+// restoreWait is how long the overview shows a minimized window the user
+// picked in place of the real one, at most, while its app brings it back.
+const restoreWait = 400 * time.Millisecond
+
+// uncover runs hide once the real windows surely show under the overview's:
+// landingDelay after window h, activated, is no longer minimized.
+func (o *overview) uncover(h winapi.HWND, since time.Time, hide func()) {
+	if winapi.IsIconic(h) && time.Since(since) < restoreWait {
+		after(minimizePoll, func() { o.uncover(h, since, hide) })
+		return
+	}
+	after(landingDelay, hide)
 }
 
 // abort sends everything back at once, as the display it shows changes or
@@ -861,7 +1073,8 @@ func (o *overview) draw(w, h float32) {
 	// home above the others.
 	picked := -1
 	for i := len(o.tiles) - 1; i >= 0; i-- {
-		if o.phase.closing() && o.tiles[i].w.HWND == o.focus {
+		// Still so if the overview is called back meanwhile (turn).
+		if (o.phase.closing() || o.phase == ovOpening) && o.focus != 0 && o.tiles[i].w.HWND == o.focus {
 			picked = i
 			continue
 		}
@@ -926,7 +1139,9 @@ func (o *overview) drawTile(t *ovTile, g glide, spread float32, live bool) {
 	if over {
 		sh = shade{}
 	}
-	turned := style.Of(style.Origin(originX, 0.5), style.RotateY(at.tilt), style.Perspective(cardPerspective), style.Opacity(op))
+	eye := float32((o.d.eye() - at.y - at.h/2) / o.scale)
+	dist := sight(o.d.mon.Monitor, o.scale)
+	turned := style.Of(style.Origin(originX, 0.5), style.Skew(0, lean(eye, at.tilt, dist)), style.RotateY(at.tilt), style.Perspective(dist), style.Opacity(op))
 	ui.Box().Style(pos(x, y, w, h), style.Scale(lift)).Children(func() {
 		if t.still != nil {
 			drawStill(t.still, ui.Rect{W: w, H: h}, radius, sh, edge, !over, turned)

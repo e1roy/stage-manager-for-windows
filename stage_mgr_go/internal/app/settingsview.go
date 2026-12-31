@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"path/filepath"
@@ -51,7 +52,11 @@ type settingsWindow struct {
 	// save hands the copy to the app: App.applySettings, which reaches the
 	// system, placing the strips and writing the file; tests keep it to
 	// the App instead.
-	save  func(settings.Settings)
+	save func(settings.Settings)
+	// recordKey and keyFree are the App's, which reach the system too.
+	recordKey func(on bool)
+	keyFree   func(key string) bool
+
 	login *ui.Signal[bool]
 	icon0 *ui.Bitmap
 	// fileIcons are the icons of the companions listed by path, by path.
@@ -106,7 +111,7 @@ func (a *App) openSettings() {
 
 func newSettingsWindow(a *App) *settingsWindow {
 	sw := &settingsWindow{a: a, tab: ui.NewSignal(0), tick: ui.NewSignal(uint64(0)), news: ui.NewSignal(uint64(0)),
-		mirrors: map[any]mirrored{}, save: a.applySettings, login: ui.NewSignal(false)}
+		mirrors: map[any]mirrored{}, save: a.applySettings, recordKey: a.recordKey, keyFree: a.keyFree, login: ui.NewSignal(false)}
 	sw.load()
 	if a.trayIcon != nil {
 		sw.icon0, _ = ui.DecodeBitmap(a.trayIcon)
@@ -246,6 +251,7 @@ var settingsIcons = []*ui.SVG{
 	lineIcon(`<rect x="3" y="4" width="18" height="16" rx="2.5"/><rect x="9" y="8" width="9" height="8" rx="1"/><path d="M5.5 9.5v1M5.5 13.5v1"/>`),
 	lineIcon(`<rect x="3" y="4" width="8" height="7" rx="1.5"/><rect x="13" y="4" width="8" height="7" rx="1.5"/><rect x="3" y="13" width="8" height="7" rx="1.5"/><rect x="13" y="13" width="8" height="7" rx="1.5"/>`),
 	lineIcon(`<path d="M15 9V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h4"/><rect x="9" y="9" width="12" height="12" rx="2"/>`),
+	lineIcon(`<rect x="2.5" y="6" width="19" height="12.5" rx="2.5"/><path d="M6.5 10h.01M10 10h.01M14 10h.01M17.500 10h.01M8 14.500h8"/>`),
 	lineIcon(`<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5v.01"/>`),
 }
 
@@ -256,6 +262,7 @@ var paneNames = [...]func(*i18n.Strings) string{
 	func(tr *i18n.Strings) string { return tr.TabStage },
 	func(tr *i18n.Strings) string { return tr.TabOverview },
 	func(tr *i18n.Strings) string { return tr.TabCompanions },
+	func(tr *i18n.Strings) string { return tr.TabShortcuts },
 	func(tr *i18n.Strings) string { return tr.TabAbout },
 }
 
@@ -263,8 +270,9 @@ var paneNames = [...]func(*i18n.Strings) string{
 // the three ways into it and the looks of its buttons made the strip's
 // pane the longest by far.
 const (
-	overviewTab = 3
-	aboutTab    = 5
+	overviewTab  = 3
+	shortcutsTab = 5
+	aboutTab     = 6
 )
 
 // The sidebar's width, and its width as icons alone in a window too
@@ -286,6 +294,9 @@ var (
 	// refreshIcon asks again, now, rather than at the next check.
 	refreshIcon = lineIcon(`<path d="M20.5 12a8.5 8.5 0 1 1-2.5-6"/><path d="M20.5 3.5V9H15"/>`)
 )
+
+// restoreIcon goes back to a default.
+var restoreIcon = lineIcon(`<path d="M4 9h10a5.5 5.500 0 0 1 0 11H8"/><path d="M8 4.500L3.500 9L8 13.500"/>`)
 
 // lineIcon makes a 24×24 outline icon of the shapes in body.
 func lineIcon(body string) *ui.SVG {
@@ -676,6 +687,8 @@ func (sw *settingsWindow) pane(tab int, vibrant ui.Reader[bool]) {
 				sw.overviewPane(f, tr)
 			case 4:
 				sw.companionsPane(f, tr)
+			case shortcutsTab:
+				sw.shortcutsPane(f, tr)
 			case aboutTab:
 				sw.aboutPane(f, tr)
 			}
@@ -1220,13 +1233,94 @@ func (sw *settingsWindow) appRows(l appList, tr *i18n.Strings) {
 
 // companionsPane lists the companions.
 func (sw *settingsWindow) companionsPane(f form, tr *i18n.Strings) {
+	lead := tr.CompanionTip
+	if k := shortcutOf(sw.s.ExceptionKey); !k.IsZero() {
+		lead += fmt.Sprintf(tr.CompanionKeyTip, k)
+	}
 	sw.apps(f, tr, appList{
 		title: tr.CompanionLabel,
-		tip:   &tip{lead: tr.CompanionTip},
+		tip:   &tip{lead: lead},
 		list:  &sw.s.Companions,
 		empty: tr.CompanionsEmpty,
 		has:   func(exe string) bool { return sw.s.Companion(exe) },
 		add:   func(exe string) { sw.s = sw.s.WithCompanion(exe, true) },
+	})
+}
+
+// shortcutOf reads a shortcut as the settings keep it; one that cannot be
+// read, as a file edited by hand may have, is none.
+func shortcutOf(key string) ui.KeyShortcut {
+	k, _ := ui.ParseKeyShortcut(key)
+	return k
+}
+
+// everyday reports whether nearly every app has shortcut k for itself, as
+// copying: taken from them all, the user would hardly know what broke.
+func everyday(k ui.KeyShortcut) bool {
+	switch k.Mods {
+	case ui.Ctrl:
+		return slices.Contains([]ui.Key{ui.KeyA, ui.KeyC, ui.KeyF, ui.KeyS, ui.KeyV, ui.KeyX, ui.KeyY, ui.KeyZ}, k.Key)
+	case ui.Alt:
+		return k.Key == ui.KeyF4
+	}
+	return false
+}
+
+// shortcutsPane sets the shortcuts that work whatever app is in front: a
+// click on one records another, its button takes it away, and the one
+// beside it brings back the default.
+func (sw *settingsWindow) shortcutsPane(f form, tr *i18n.Strings) {
+	f.section("", func() {
+		f.row(tr.ExceptionKey, tr.ExceptionKeyDesc, func() {
+			key := mirrorOf(sw, &sw.s.ExceptionKey, func() ui.KeyShortcut { return shortcutOf(sw.s.ExceptionKey) })
+			set := func(k string) {
+				sw.s.ExceptionKey = k
+				sw.apply()
+			}
+			// Another program may have had it first, as the app started.
+			taken := func() bool {
+				sw.news.Get()
+				return sw.a.exceptionKeyTaken
+			}
+			field := func() {
+				rec := ui.ShortcutRecorder(key).Label(tr.ExceptionKey).Placeholder(tr.ShortcutNone).
+					Validate(func(k ui.KeyShortcut) error {
+						switch {
+						case everyday(k):
+							return errors.New(tr.ShortcutEveryday)
+						case !sw.keyFree(k.Accelerator()):
+							return errors.New(tr.ShortcutTaken)
+						}
+						return nil
+					}).
+					OnRecording(func(on bool) {
+						sw.recordKey(on)
+						sw.redraw()
+					})
+				rec.OnChange(func() { set(key.Peek().Accelerator()) })
+				rec.Style(style.Width(200))
+			}
+			ui.Column().Style(style.NoShrink(true), style.Gap(4)).Children(func() {
+				field()
+				ui.Show(taken, func() {
+					ui.Text(tr.ShortcutTaken).Style(style.FontSize(12), style.TextColor(style.Palette.Danger), style.AlignSelf(style.Center), singleRow)
+				})
+			})
+			// In a window too narrow for its words, the button is an icon.
+			size := sw.c.Size()
+			ui.DynamicOn(func() bool { return size.Get().Width < compactBelow }, func(narrow bool) {
+				words := tr.RestoreDefault
+				if narrow {
+					words = ""
+				}
+				b := ui.Button(words).Label(tr.RestoreDefault).Disabled(func() bool { return key.Get() == shortcutOf(settings.DefaultExceptionKey) }).
+					OnClick(func() { set(settings.DefaultExceptionKey) })
+				b.Style(style.NoShrink(true))
+				if narrow {
+					b.Tooltip(tr.RestoreDefault).Children(func() { ui.Icon(restoreIcon).Style(style.FontSize(14)) })
+				}
+			})
+		})
 	})
 }
 

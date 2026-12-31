@@ -77,6 +77,8 @@ func TestOverviewCourse(t *testing.T) {
 		{ovShooting, ovShowing, ovHolding, ovOpening, ovOpen, ovClosing, ovLanding, ovLanded, ovHidden},
 		// Closed as it was still opening.
 		{ovShooting, ovShowing, ovHolding, ovOpening, ovClosing, ovLanding, ovLanded, ovHidden},
+		// Called back as it was closing, and closed again.
+		{ovShooting, ovShowing, ovHolding, ovOpening, ovOpen, ovClosing, ovOpening, ovClosing, ovLanding, ovLanded, ovHidden},
 		// Gone before any window left: it only hides.
 		{ovShooting, ovHidden},
 		{ovShooting, ovShowing, ovHidden},
@@ -104,6 +106,8 @@ func TestOverviewRefusesWhatItsCourseDoesNot(t *testing.T) {
 		{ovClosing, ovHidden, "the windows land before it hides"},
 		{ovLanding, ovHidden, "the windows land before it hides"},
 		{ovLanded, ovLanded, "it lands once"},
+		{ovLanding, ovOpening, "landing, the real windows are due back: it opens anew after"},
+		{ovLanded, ovOpening, "the real windows are back: it opens anew after"},
 		{ovOpen, ovOpening, "it opens once"},
 	} {
 		o := &overview{phase: c.from}
@@ -218,7 +222,7 @@ func TestEveryActionDispatched(t *testing.T) {
 		return false
 	})
 	// Those with an entry point of their own instead.
-	own := map[action]bool{actOverview: true, actMove: true, actReorder: true}
+	own := map[action]bool{actOverview: true, actMove: true, actReorder: true, actMerge: true}
 	for act := action(0); act < actCount; act++ {
 		if own[act] {
 			continue
@@ -236,5 +240,5 @@ var actionByName = map[string]action{
 	"actPick": actPick, "actJoin": actJoin, "actSplit": actSplit,
 	"actClose": actClose, "actFront": actFront, "actUnstage": actUnstage,
 	"actKeepTogether": actKeepTogether, "actOverview": actOverview, "actMove": actMove,
-	"actReorder": actReorder,
+	"actReorder": actReorder, "actMerge": actMerge,
 }

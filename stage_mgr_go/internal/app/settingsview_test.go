@@ -22,6 +22,8 @@ func settingsTester(t *testing.T, tab int) (*settingsWindow, *ui.Tester) {
 	a.settings.Language = i18n.English
 	sw := newSettingsWindow(a)
 	sw.save = func(s settings.Settings) { a.settings = s.Normalize().Clone() }
+	sw.recordKey = func(on bool) { a.recordingKey = on }
+	sw.keyFree = func(string) bool { return true }
 	sw.tab.Set(tab)
 	tt := ui.NewTester(sw.view, 760, 1000)
 	t.Cleanup(func() {
@@ -259,5 +261,99 @@ func TestSettingsListRemove(t *testing.T) {
 	}
 	if tt.HasText("notepad") || !tt.HasText("mspaint") {
 		t.Fatal("the list does not show what is left")
+	}
+}
+
+// The shortcut for exceptions is recorded by pressing it, with the one in use
+// let go meanwhile, taken away by its button, and put back to the default by
+// the other.
+func TestSettingsExceptionKey(t *testing.T) {
+	sw, tt := settingsTester(t, shortcutsTab)
+	tr := sw.a.tr()
+	key := func() string { return sw.a.settings.ExceptionKey }
+	click := func(s string) {
+		t.Helper()
+		if err := tt.Click(s); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+	}
+	if !tt.HasText(settings.DefaultExceptionKey) {
+		t.Fatalf("the default does not show: %q", tt.Texts())
+	}
+	click(settings.DefaultExceptionKey)
+	if !sw.a.recordingKey {
+		t.Fatal("the shortcut in use is not let go while another is recorded")
+	}
+	tt.Key(ui.Ctrl|ui.Alt, ui.KeyE)
+	tt.Frame()
+	if key() != "Ctrl+Alt+E" || sw.a.recordingKey || !tt.HasText("Ctrl+Alt+E") {
+		t.Fatalf("recorded %q, still recording %v: %q", key(), sw.a.recordingKey, tt.Texts())
+	}
+	// One every app uses, or another program has, is refused, and the field
+	// goes on recording.
+	click("Ctrl+Alt+E")
+	tt.Key(ui.Ctrl, ui.KeyC)
+	tt.Frame()
+	if key() != "Ctrl+Alt+E" || !tt.HasText(tr.ShortcutEveryday) {
+		t.Fatalf("Ctrl+C: %q, %q", key(), tt.Texts())
+	}
+	sw.keyFree = func(k string) bool { return k != "Ctrl+Alt+T" }
+	tt.Key(ui.Ctrl|ui.Alt, ui.KeyT)
+	tt.Frame()
+	if key() != "Ctrl+Alt+E" || !tt.HasText(tr.ShortcutTaken) || !sw.a.recordingKey {
+		t.Fatalf("one another program has: %q, %q", key(), tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if key() != "Ctrl+Alt+E" || sw.a.recordingKey {
+		t.Fatalf("Escape: %q, still recording %v", key(), sw.a.recordingKey)
+	}
+	click("Ctrl+Alt+E")
+	tt.Key(0, ui.KeyDelete)
+	tt.Frame()
+	if key() != "" || !tt.HasText(tr.ShortcutNone) {
+		t.Fatalf("removed: %q, %q", key(), tt.Texts())
+	}
+	click(tr.RestoreDefault)
+	if key() != settings.DefaultExceptionKey || !tt.HasText(settings.DefaultExceptionKey) {
+		t.Fatalf("restored: %q, %q", key(), tt.Texts())
+	}
+	// Refused as the app started, the pane says so.
+	sw.a.exceptionKeyTaken = true
+	sw.redraw()
+	tt.Frame()
+	if !tt.HasText(tr.ShortcutTaken) {
+		t.Fatal("a shortcut another program has first is not told")
+	}
+}
+
+// The field recording a shortcut asks for it in the language of the
+// settings, though its words are MyGo's, also once the language changed.
+func TestSettingsRecorderSpeaksTheLanguage(t *testing.T) {
+	sw, tt := settingsTester(t, shortcutsTab)
+	for _, l := range []i18n.Lang{i18n.SimplifiedChinese, i18n.Japanese, i18n.English} {
+		sw.a.settings.Language = l
+		sw.a.sayControls()
+		sw.load()
+		tt.Frame()
+		if err := tt.Click(settings.DefaultExceptionKey); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		if want := sw.a.tr().PressShortcut; !tt.HasText(want) {
+			t.Errorf("%s: recording shows %q, want %q", l, tt.Texts(), want)
+		}
+		tt.Key(0, ui.KeyEscape)
+		tt.Frame()
+	}
+}
+
+// The exceptions' tip names the shortcut as it is, and none once removed.
+func TestShortcutOf(t *testing.T) {
+	for in, want := range map[string]string{settings.DefaultExceptionKey: "Ctrl+Shift+D", "": "", "nonsense": "", "ctrl+alt+f5": "Ctrl+Alt+F5"} {
+		if got := shortcutOf(in).Accelerator(); got != want {
+			t.Errorf("%q reads %q, want %q", in, got, want)
+		}
 	}
 }

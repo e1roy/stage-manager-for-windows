@@ -423,7 +423,7 @@ func (h *cornerHint) draw(w, ht float32) {
 	t.press = func() {
 		// A click closes the overview if it showed as the button went
 		// down: the press outside it may close it before the release.
-		h.open = h.d != nil && h.d.ov != nil && h.d.ov.phase != ovHidden
+		h.open = h.d != nil && h.d.ov != nil && h.d.ov.phase != ovHidden && !h.d.ov.phase.closing()
 	}
 	hovered, pressed := v.hovered(cornerKey), v.pressed(cornerKey)
 	s := h.joint()

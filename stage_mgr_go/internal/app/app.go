@@ -228,8 +228,12 @@ type App struct {
 	// unhookWinTab gives Win+Tab back to Task View, while the overview
 	// has it (events.go).
 	unhookWinTab func()
-	// exceptionKey is whether exceptionShortcut is registered (events.go).
-	exceptionKey bool
+	// exceptionKey is the shortcut for exceptions as registered, or "", and
+	// exceptionKeyTaken whether Windows refused it. While the settings record
+	// another, recordingKey, it is let go (events.go).
+	exceptionKey      string
+	exceptionKeyTaken bool
+	recordingKey      bool
 
 	// drag is the window the user is moving, if any.
 	drag *drag
@@ -245,6 +249,12 @@ type App struct {
 	// hint is the window over a hot corner (corner.go); made the first
 	// time the pointer nears one.
 	hint *cornerHint
+	// again is the displays whose overviews open once more as soon as the
+	// ones closing are gone (reopen).
+	again []*display
+	// notice tells what the shortcut for exceptions did (notice.go); made
+	// the first time it does something.
+	notice *notice
 	// cornerFree caches winapi.TaskbarCornerFree for the pointer's poll,
 	// as of cornerChecked.
 	cornerFree    bool
@@ -298,7 +308,13 @@ func Start(o Options) *App {
 		sysLang:    i18n.FromLANGID(winapi.UILanguage()),
 	}
 	a.settings = a.store.Load()
+	a.sayControls()
 	a.media.apply(a.settings)
+	a.media.arrived = func() {
+		for _, o := range a.overviews() {
+			o.fillStills()
+		}
+	}
 	a.grouping = a.settings.Clone()
 	a.cat.Splits = func(exe string) bool { return a.grouping.Splits(exe) }
 	// Windows a crashed run left off the desktop come back first.
@@ -403,7 +419,8 @@ func (a *App) stagedOn(w catalog.Window) *display {
 }
 
 // hidden reports whether a window is off the desktop: parked. Minimized
-// windows are not listed at all, so they never reach here.
+// windows are not among those Stage Manager arranges; only the overview
+// lists them (catalog.All), and tells them by Iconic.
 func (a *App) hidden(w catalog.Window) bool { return a.park.IsParked(w.HWND) }
 
 // exempt reports whether a window is one of an exception (the Exceptions
@@ -413,7 +430,8 @@ func (a *App) exempt(h winapi.HWND) bool { return a.settings.Companion(a.cat.Exe
 // listWindows lists the windows again. The one way to, so that those of the
 // exceptions stay out of everything Stage Manager does with windows: they
 // have no card, are never captured or parked, and stay on the desktop as
-// the stages come and go.
+// the stages come and go. Only the overview, which shows every window, takes
+// a still of them and parks them for as long as it is open.
 func (a *App) listWindows() { a.sortOut(a.cat.Windows()) }
 
 // sortOut tells the windows Stage Manager arranges from the exceptions'.
@@ -761,6 +779,11 @@ func (a *App) refresh() {
 			delete(a.seen, h)
 		}
 	}
+	// The stills the overview took of the exceptions' windows are what it
+	// shows of them once they are minimized.
+	for _, w := range a.free {
+		alive[w.HWND] = true
+	}
 	a.media.forget(alive)
 	a.media.rest(now)
 	a.rescueLost(now)
@@ -1073,6 +1096,7 @@ func (a *App) applySettings(s settings.Settings) {
 		a.checkUpdate()
 	}
 	if old.Language != s.Language {
+		a.sayControls()
 		// The menu, and the tooltip of a new version, say it in the new
 		// words.
 		a.showUpdate()

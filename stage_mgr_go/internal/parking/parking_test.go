@@ -222,3 +222,119 @@ func TestReframed(t *testing.T) {
 		t.Error("a frame that changed went unseen")
 	}
 }
+
+// ownedWindow creates a window owned by owner that shows at x, y, off the
+// desktop, where nobody sees it.
+func ownedWindow(t *testing.T, owner winapi.HWND, x, y int32) winapi.HWND {
+	t.Helper()
+	class, _ := syscall.UTF16PtrFromString("STATIC")
+	const wsPopup, wsVisible, wsExNoActivate = 0x80000000, 0x10000000, 0x08000000
+	h, _, err := syscall.NewLazyDLL("user32.dll").NewProc("CreateWindowExW").Call(wsExNoActivate, uintptr(unsafe.Pointer(class)), 0, wsPopup|wsVisible,
+		uintptr(x), uintptr(y), 60, 40, uintptr(owner), 0, 0, 0)
+	if h == 0 {
+		t.Fatal("CreateWindowExW:", err)
+	}
+	return winapi.HWND(h)
+}
+
+// TestDialogsOfParkedComeHome: a dialog opened while its owner was parked
+// opens beside it, off the desktop, and nothing lists it. Every way home
+// brings it along, as far from its owner as it was.
+func TestDialogsOfParkedComeHome(t *testing.T) {
+	for name, home := range map[string]func(s *Service, open func()){
+		"unpark": func(s *Service, open func()) {
+			open()
+			for h := range s.parked {
+				s.Unpark(h)
+			}
+		},
+		"quit":             func(s *Service, open func()) { open(); s.RestoreAll(); s.Settle(time.Second) },
+		"quit, on the way": func(s *Service, open func()) { s.RestoreAll(); open(); s.Settle(time.Second) },
+		"recover":          func(s *Service, open func()) { open(); New(filepath.Dir(s.journal)).Recover() },
+		"rescue":           func(s *Service, open func()) { open(); Rescue(filepath.Dir(s.journal)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			// The windows answer on the thread that made them, which pumps no
+			// messages: everything must stay on that thread.
+			runtime.LockOSThread()
+			defer runtime.UnlockOSThread()
+			h := hiddenWindow(t)
+			defer destroyWindow(h)
+			was := winapi.WindowRect(h)
+			s := New(t.TempDir())
+			if !s.Park(h) {
+				t.Fatal("could not park the test's window")
+			}
+			spot := s.parked[h].Spot
+			var dialog winapi.HWND
+			defer func() { destroyWindow(dialog) }()
+			home(s, func() { dialog = ownedWindow(t, h, spot.X+30, spot.Y+20) })
+			want := winapi.Point{X: was.Left + 30, Y: was.Top + 20}
+			for i := 0; i < 50 && at(dialog).Left != want.X; i++ {
+				time.Sleep(10 * time.Millisecond)
+			}
+			if r := at(dialog); r.Left != want.X || r.Top != want.Y {
+				t.Errorf("the dialog is at %v, want %v", r, want)
+			}
+		})
+	}
+}
+
+// TestSettleLeavesPlacedDialogs: a palette that hangs mostly off the display
+// is home there, and Settle must not take it for one left behind.
+func TestSettleLeavesPlacedDialogs(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	h := hiddenWindow(t)
+	defer destroyWindow(h)
+	// 15 of its 40 pixels in height show, at the bottom of the desktop.
+	desk := winapi.Monitors()[0].Monitor
+	dialog := ownedWindow(t, h, desk.Left+300, desk.Bottom-15)
+	defer destroyWindow(dialog)
+	was := winapi.WindowRect(dialog)
+	if !winapi.MostlyOffscreen(was) {
+		t.Skip("another display is below the first")
+	}
+	s := New(t.TempDir())
+	if !s.Park(h) || !s.IsParked(dialog) {
+		t.Fatal("could not park the test's windows")
+	}
+	s.RestoreAll()
+	s.Settle(time.Second)
+	time.Sleep(50 * time.Millisecond)
+	if r := winapi.WindowRect(dialog); r != was {
+		t.Errorf("the palette is at %v, want %v", r, was)
+	}
+}
+
+// TestRescueDoesNotWait: the thread that hangs may do so as it lists the
+// windows, which only one thread does at a time.
+func TestRescueDoesNotWait(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	h := hiddenWindow(t)
+	defer destroyWindow(h)
+	was := winapi.WindowRect(h)
+	s := New(t.TempDir())
+	if !s.Park(h) {
+		t.Fatal("could not park the test's window")
+	}
+	listing, free := make(chan struct{}), make(chan struct{})
+	go winapi.EnumWindows(func(winapi.HWND) bool {
+		close(listing)
+		<-free
+		return false
+	})
+	<-listing
+	defer close(free)
+	start := time.Now()
+	if n := Rescue(filepath.Dir(s.journal)); n != 1 || time.Since(start) > 3*time.Second {
+		t.Fatalf("rescued %d windows in %v", n, time.Since(start))
+	}
+	for i := 0; i < 50 && at(h) != was; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if r := at(h); r != was {
+		t.Errorf("the window is at %v, want %v", r, was)
+	}
+}

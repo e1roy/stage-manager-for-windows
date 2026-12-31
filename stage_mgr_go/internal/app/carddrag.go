@@ -12,14 +12,29 @@ import (
 // A card dragged out of a strip goes, once let go, where it was aimed at
 // as it was last dragged: back to its place, to another place in its strip,
 // onto the stage, or into the strip of another display. The strips that
-// would take it make room for it as it is dragged, as on macOS.
+// would take it make room for it as it is dragged, as on macOS. Held over
+// another card of its strip for a moment (mergeDwell), it goes into that one,
+// for their apps to come on the stage together.
 type aim int
 
 const (
-	aimBack aim = iota // to its place, as when barely moved
-	aimSort            // to slot at of its strip
-	aimJoin            // onto the stage, beside the apps there
-	aimMove            // to slot at of another display's strip
+	aimBack  aim = iota // to its place, as when barely moved
+	aimSort             // to slot at of its strip
+	aimJoin             // onto the stage, beside the apps there
+	aimMove             // to slot at of another display's strip
+	aimMerge            // into the card it is over
+)
+
+// mergeDwell is how long a card is held over another before letting it go
+// puts it into that card, rather than in its slot: a card moved up or down
+// the strip passes over the others sooner.
+const mergeDwell = 500 * time.Millisecond
+
+// mergeLift and mergedLift are how large a card about to go into another
+// shows, small enough for that one to show around it, and that one.
+const (
+	mergeLift  = 0.8
+	mergedLift = 1.1
 )
 
 // cardDrag is the card being dragged out of a strip, if any, and where it
@@ -31,6 +46,12 @@ type cardDrag struct {
 	aim  aim
 	to   *display // the strip that makes room for it: from's, another's, or none
 	at   int      // the slot there, counted in the strip as it is
+	// over is the key of the card of its strip it is over, "" for none, since
+	// since. That card keeps its place meanwhile: room is made at slot room,
+	// beside it, rather than at at.
+	over  string
+	since time.Time
+	room  int
 	// out tells that it follows the pointer out of its strip, though it
 	// may still go back there: it heads for the stage or another display.
 	out  bool
@@ -41,7 +62,24 @@ type cardDrag struct {
 // or down it, or going back. A card is dragged as nothing before the first
 // move.
 func (c *cardDrag) sorts() bool {
-	return c == nil || !c.out && (c.aim == aimBack || c.aim == aimSort)
+	return c == nil || !c.out && (c.aim == aimBack || c.aim == aimSort || c.aim == aimMerge)
+}
+
+// into is the key of the card of display d's strip a card dragged as c goes
+// into when let go, "" for none.
+func (c *cardDrag) into(d *display) string {
+	if c == nil || c.aim != aimMerge || c.from != d {
+		return ""
+	}
+	return c.over
+}
+
+// madeAt is the slot of c.to its strip makes room at.
+func (c *cardDrag) madeAt() int {
+	if c.over != "" {
+		return c.room
+	}
+	return c.at
 }
 
 // joinReach is how far toward the stage, as a share of the strip's width,
@@ -115,10 +153,48 @@ func (a *App) aimCard(d *display, g *set, st *cardState) {
 		c.aim = aimJoin
 	case i >= 0 && i < len(d.layout.cards):
 		b := d.layout.cards[i]
-		c.aim, c.to, c.at = aimSort, d, d.layout.nearestSlot(b.Y+b.H/2+st.dy)
+		y := b.Y + b.H/2 + st.dy
+		c.aim, c.to, c.at = aimSort, d, d.layout.nearestSlot(y)
+		a.aimInto(c, i, y)
 	}
 	c.out = !g.staged && (c.aim == aimMove || c.aim == aimJoin || a.headsAcross(d, st, cur))
 	a.setCardDrag(c)
+}
+
+// aimInto has card i of a strip, dragged to height y of it as c, go into the
+// card it is over once it is held there for mergeDwell.
+func (a *App) aimInto(c *cardDrag, i int, y float32) {
+	d, was := c.from, a.cardDrag
+	room, pass := i, float32(passCard)
+	if was != nil && was.from == d && was.key == c.key && was.to == d {
+		room = was.madeAt()
+		if was.aim == aimMerge {
+			// About to go in, it stays so as long as it is nearer to that
+			// card than to the next.
+			pass = 0.5
+		}
+	} else {
+		was = nil
+	}
+	room, over := d.layout.overCard(i, room, y, pass)
+	if over < 0 || d.landingOf(d.sets[over]) || d.landingOf(d.sets[i]) {
+		return
+	}
+	c.over, c.room = d.sets[over].key, room
+	if was != nil && was.over == c.over {
+		c.since, c.aim = was.since, was.aim
+		return
+	}
+	now := d.strip.v.c.Now()
+	c.since = now
+	key, into := c.key, c.over
+	d.strip.v.c.After(mergeDwell, func() {
+		if c := a.cardDrag; c != nil && !c.done && c.from == d && c.key == key && c.over == into && c.since.Equal(now) {
+			armed := *c
+			armed.aim = aimMerge
+			a.setCardDrag(&armed)
+		}
+	})
 }
 
 // headsAcross reports whether a card of display d's strip, dragged as st
@@ -167,6 +243,13 @@ func (a *App) setCardDrag(c *cardDrag) {
 		return
 	}
 	a.cardDrag = c
+	// The two cards of a merge show it as it comes and goes.
+	for _, x := range []*cardDrag{old, c} {
+		if x != nil && x.aim == aimMerge && x.from.strip != nil {
+			x.from.strip.v.redrawRegion(cardRegion(x.key))
+			x.from.strip.v.redrawRegion(cardRegion(x.over))
+		}
+	}
 	for _, x := range []*cardDrag{old, c} {
 		if x != nil && x.to != nil && x.to != x.from && x.to.strip != nil {
 			x.to.strip.redraw()
@@ -232,9 +315,21 @@ func (s *strip) letGo(g *set, st *cardState, box ui.Rect, canceled bool) {
 			d.dropPoses = st.poses
 			a.request(actJoin, d, g)
 			a.flights.endDrag(d, 800*time.Millisecond)
+		case aimMerge:
+			a.flights.endDrag(d, 0)
+			st.returning = true
+			if into := d.setByKey(c.over); into != nil && into.staged {
+				// Into the card of the stage: onto the stage.
+				a.setCardDrag(nil)
+				a.request(actJoin, d, g)
+				break
+			}
+			c.done = true
+			a.requestMerge(d, g, c.over)
 		default:
 			a.flights.endDrag(d, 0)
 			st.returning = true
+			c.over = ""
 			if c.aim == aimSort && slices.Index(d.sets, g) != c.at {
 				c.done = true
 				a.requestReorder(d, g, c.at)
@@ -277,11 +372,11 @@ func (s *strip) room() (slots []int, n int, order []int) {
 			}
 		case i < 0:
 		default:
-			if !c.done {
+			if !c.done || c.aim == aimMerge {
 				held = i
 			}
 			if c.to == d {
-				from, to = i, c.at
+				from, to = i, c.madeAt()
 			}
 		}
 	}
@@ -348,6 +443,29 @@ func (a *App) reorder(d *display, s *set, at int) {
 	defer a.cardLanded()
 	debugf("reorder %q to slot %d on %s", s.title(), at, d.mon.Device)
 	d.model.Move(s.key, at)
+	a.arrange(d, a.groupsOf(d), time.Now())
+	a.redraw()
+}
+
+// requestMerge puts the apps of a card of display d's strip into the card
+// of key into, once the frame is built. Tests set App.act to see the request
+// instead.
+func (a *App) requestMerge(d *display, s *set, into string) {
+	if a.act != nil {
+		a.act(actMerge, d, s)
+		return
+	}
+	post(func() { a.merge(d, s, into) })
+}
+
+// merge puts the apps of a card of display d's strip into the card of key
+// into: the one let go settles into its slot, with the windows of both.
+func (a *App) merge(d *display, s *set, into string) {
+	defer a.cardLanded()
+	if !d.model.Merge(s.key, into) {
+		return
+	}
+	debugf("merge %q into %q on %s", s.title(), into, d.mon.Device)
 	a.arrange(d, a.groupsOf(d), time.Now())
 	a.redraw()
 }

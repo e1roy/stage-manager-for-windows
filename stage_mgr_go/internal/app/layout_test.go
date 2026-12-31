@@ -1,10 +1,12 @@
 package app
 
 import (
+	"math"
 	"slices"
 	"testing"
 
 	"github.com/e1roy/stage_manager_for_windows/internal/settings"
+	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -378,27 +380,93 @@ func TestBadgeRect(t *testing.T) {
 func TestTurnedPoint(t *testing.T) {
 	const w, h, dist float32 = 160, 105, 640
 	for _, right := range []bool{false, true} {
-		if x, y := turnedPoint(40, 20, w, h, 0, dist, right); x != 40 || y != 20 {
+		if x, y := turnedPoint(40, 20, w, h/2, 0, dist, right); x != 40 || y != 20 {
 			t.Fatalf("right=%v: a card not turned moved a point to %v, %v", right, x, y)
 		}
 	}
 	rx, rh := turnedCard(w, h, 24, dist)
-	x, y := turnedPoint(w, 0, w, h, 24, dist, false)
+	x, y := turnedPoint(w, 0, w, h/2, 24, dist, false)
 	if d := x - rx; d > 0.01 || d < -0.01 || y-(h/2-rh) > 0.01 || y-(h/2-rh) < -0.01 {
 		t.Fatalf("the far top corner at %v, %v, not %v, %v", x, y, rx, h/2-rh)
 	}
 	// On the right, the same card is the mirror image, and a turn the other
 	// way, as the strip makes it, changes nothing.
-	mx, my := turnedPoint(0, 0, w, h, -24, dist, true)
+	mx, my := turnedPoint(0, 0, w, h/2, -24, dist, true)
 	if d := mx - (w - rx); d > 0.01 || d < -0.01 || my != y {
 		t.Fatalf("the mirrored corner at %v, %v, not %v, %v", mx, my, w-rx, y)
 	}
 	// Points on the edge it turns about stay, and the middle of the card's
 	// height is where the card turns about.
-	if x, y := turnedPoint(0, 30, w, h, 24, dist, false); x != 0 || y != 30 {
+	if x, y := turnedPoint(0, 30, w, h/2, 24, dist, false); x != 0 || y != 30 {
 		t.Fatalf("a point on the axis moved to %v, %v", x, y)
 	}
-	if _, y := turnedPoint(100, h/2, w, h, 24, dist, false); y != h/2 {
+	if _, y := turnedPoint(100, h/2, w, h/2, 24, dist, false); y != h/2 {
 		t.Fatalf("the middle of the card moved to %v", y)
+	}
+}
+
+// The cards are seen by one eye, level with the middle of the display: both
+// edges of a card above it run down toward it, and of one below it up, on
+// either side of the display. A pointer on the card finds what shows there.
+func TestCardsShareOneEye(t *testing.T) {
+	const w, h, dist float32 = 160, 105, 640
+	for _, right := range []bool{false, true} {
+		outer, inner := float32(0), w
+		if right {
+			outer, inner = w, 0
+		}
+		for _, eye := range []float32{400, -300} {
+			for _, edge := range []float32{0, h} {
+				_, y0 := turnedPoint(outer, edge, w, eye, 24, dist, right)
+				x1, y1 := turnedPoint(inner, edge, w, eye, 24, dist, right)
+				if y0 != edge || (y1 > y0) != (eye > 0) {
+					t.Errorf("right=%v, eye %v: the edge at %v runs from %v to %v", right, eye, edge, y0, y1)
+				}
+				if y := flatHeight(x1, y1, w, eye, 24, dist, right); math.Abs(float64(y-edge)) > 0.01 {
+					t.Errorf("right=%v, eye %v: the point shown at %v, %v is at %v of the card, not %v", right, eye, x1, y1, y, edge)
+				}
+			}
+		}
+	}
+}
+
+// A larger display is seen from farther away, whatever its scale: its cards
+// lean as much at its ends as those of a small one do at theirs.
+func TestSight(t *testing.T) {
+	slope := func(w, h int32, scale float64) float64 {
+		eye := float64(h) / scale / 2
+		return math.Tan(float64(lean(float32(eye), 24, sight(winapi.Rect{Right: w, Bottom: h}, scale))) * math.Pi / 180)
+	}
+	want := slope(1920, 1080, 1)
+	for _, d := range []struct {
+		w, h  int32
+		scale float64
+	}{{2560, 1440, 1}, {5120, 2880, 2}, {3840, 2160, 1.5}} {
+		if got := slope(d.w, d.h, d.scale); math.Abs(got-want) > 0.001 {
+			t.Errorf("%dx%d at %v: the cards lean %.3f at its ends, not %.3f", d.w, d.h, d.scale, got, want)
+		}
+	}
+}
+
+// A window behind the front one flies off from where its card shows it.
+func TestSeated(t *testing.T) {
+	card := ui.Rect{X: 18, Y: 100, W: 160, H: 105}
+	const eye, dist = 600, 640
+	for _, right := range []bool{false, true} {
+		r, axis := ui.Rect{X: card.X + 20, Y: 104, W: 120, H: 70}, card.X
+		if right {
+			r, axis = mirror(r, card), card.X+card.W
+		}
+		s := seated(r, axis, eye, 24, dist, right)
+		for _, x := range []float32{0, 1} {
+			for _, y := range []float32{0, 1} {
+				wx, wy := turnedPoint(r.X+x*r.W-card.X, r.Y+y*r.H-card.Y, card.W, eye-card.Y, 24, dist, right)
+				gx, gy := turnedPoint(x*s.W, y*s.H, s.W, eye-s.Y, 24, dist, right)
+				dx, dy := s.X+gx-card.X-wx, s.Y+gy-card.Y-wy
+				if math.Abs(float64(dx)) > 2 || math.Abs(float64(dy)) > 0.05 {
+					t.Errorf("right=%v: corner %v, %v shows %v, %v off", right, x, y, dx, dy)
+				}
+			}
+		}
 	}
 }

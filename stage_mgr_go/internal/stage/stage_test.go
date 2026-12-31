@@ -604,3 +604,25 @@ func TestRekeyKeptStripSplitsTheStagesCard(t *testing.T) {
 		t.Fatalf("stage merged %v", got)
 	}
 }
+
+// A card dropped on another goes in front of it, in its slot, and they come
+// on the stage together from then on.
+func TestMergePutsSetIntoAnother(t *testing.T) {
+	var d Display
+	d.Init("stage", t0)
+	present := []string{"stage", "a", "b", "c", "d"}
+	d.Strip(present)
+	if !d.Merge("d", "b") || !d.Merge("a", "d") {
+		t.Fatal("did not merge")
+	}
+	if got, want := d.Strip(present), [][]string{{"a", "d", "b"}, {"c"}}; !slices.EqualFunc(got, want, slices.Equal[[]string]) {
+		t.Fatalf("strip %v, want %v", got, want)
+	}
+	if d.Merge("a", "b") || d.Merge("gone", "c") || d.Merge("c", "stage") || d.Merge("stage", "c") {
+		t.Fatal("merged what cannot be")
+	}
+	d.Switch(d.SetOf("b"), t0)
+	if got := d.Stage(); !slices.Equal(got, []string{"a", "d", "b"}) {
+		t.Fatalf("stage %v", got)
+	}
+}

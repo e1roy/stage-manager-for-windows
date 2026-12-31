@@ -36,9 +36,9 @@ https://github.com/user-attachments/assets/f4daac9c-b26c-4e96-9bc8-a819a0c0be8e
 
 ## 开始使用
 
-启动后，点屏幕边上的卡片就能切换应用。把卡片拖到桌面上，两个应用就会一起留在台前；按 Win+Tab 可以看到所有窗口。
+启动后，点屏幕边上的卡片就能切换应用。把卡片拖到桌面上，两个应用就会一起留在台前；把卡片拖到另一张卡片上停一下再松手，它们会合成一组。拖着文件在卡片上停一下，那个应用就会来到台前，接着把文件放进去即可。按 Win+Tab 可以看到所有窗口。
 
-侧边栏的位置、大小和其他习惯都可以调整，左键点托盘图标打开设置。游戏之类不想被收起的应用，加到“例外”里就好，也可以在它的窗口里按 Ctrl+Shift+D，再按一次移出。
+侧边栏的位置、大小和其他习惯都可以调整，左键点托盘图标打开设置。游戏之类不想被收起的应用，加到“例外”里就好，也可以在它的窗口里按 Ctrl+Shift+D（可以在“快捷键”里修改），再按一次移出，窗口描边和底部的提示会告诉你结果：红色是移除，绿色是加入台前调度。
 
 ## 使用前了解
 
@@ -56,6 +56,6 @@ https://github.com/user-attachments/assets/f4daac9c-b26c-4e96-9bc8-a819a0c0be8e
 
 ## 致谢
 
-本项目源自 [@renkai9418](https://github.com/renkai9418) 的 [stage-bar](https://github.com/renkai9418/stage-bar)，界面使用 [MyGo](https://github.com/egoist/mygo) 构建。感谢他们的工作。
+本项目源自 [@renkai9418](https://github.com/renkai9418) 的 [stage-bar](https://github.com/renkai9418/stage-bar)，界面使用 [MyGo](https://github.com/egoist/mygo) 构建。部分功能参考了 [@wangzzyy](https://github.com/wangzzyy) 的 [fork](https://github.com/wangzzyy/stage-manager-for-windows)，例如合并卡片、拖着文件切换应用。感谢他们的工作。
 
 以 [MIT 许可证](LICENSE)开源。

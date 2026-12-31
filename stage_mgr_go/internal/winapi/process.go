@@ -106,14 +106,35 @@ func CurrentThreadID() uint32 {
 }
 
 // LeftButtonDown reports whether the primary mouse button is held.
-func LeftButtonDown() bool {
-	const vkLButton, vkRButton, smSwapButton = 0x01, 0x02, 23
+func LeftButtonDown() bool { return buttonDown(false) }
+
+// RightButtonDown reports whether the secondary mouse button is down.
+func RightButtonDown() bool { return buttonDown(true) }
+
+func buttonDown(secondary bool) bool {
+	const vkLButton, vkRButton = 0x01, 0x02
 	vk := uintptr(vkLButton)
-	if r, _, _ := procGetSystemMetrics.Call(smSwapButton); r != 0 {
+	if secondary != buttonsSwapped() {
 		vk = vkRButton
 	}
 	r, _, _ := procGetAsyncKeyState.Call(vk)
 	return r&0x8000 != 0
+}
+
+// buttonsSwapped reports whether the user has the mouse's buttons swapped.
+func buttonsSwapped() bool {
+	const smSwapButton = 23
+	r, _, _ := procGetSystemMetrics.Call(smSwapButton)
+	return r != 0
+}
+
+var procGetCapture = user32.NewProc("GetCapture")
+
+// Capturing reports whether a window of this thread has the pointer to
+// itself, as one does while a button pressed on it is down.
+func Capturing() bool {
+	r, _, _ := procGetCapture.Call()
+	return r != 0
 }
 
 // Activate brings a window to the foreground. Windows grants that only to
@@ -165,6 +186,23 @@ func AllowAnyForeground() {
 }
 
 var procSendInput = user32.NewProc("SendInput")
+
+// RightClick clicks the secondary button where the pointer is, for the
+// window there to take as the user's own click.
+func RightClick() {
+	// Flags name the buttons as they lie on the mouse, which the user may
+	// have swapped.
+	const leftDown, leftUp, rightDown, rightUp = 0x02, 0x04, 0x08, 0x10
+	down, up := uint32(rightDown), uint32(rightUp)
+	if buttonsSwapped() {
+		down, up = leftDown, leftUp
+	}
+	// Two INPUTs as in emptyInput, with dwFlags 20 bytes in.
+	var in [2][40]byte
+	*(*uint32)(unsafe.Pointer(&in[0][20])) = down
+	*(*uint32)(unsafe.Pointer(&in[1][20])) = up
+	procSendInput.Call(2, uintptr(unsafe.Pointer(&in[0])), unsafe.Sizeof(in[0]))
+}
 
 // emptyInput sends a mouse input that neither moves nor clicks.
 func emptyInput() {

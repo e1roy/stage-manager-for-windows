@@ -160,6 +160,11 @@ func TestCardsAt(t *testing.T) {
 // jump.
 func TestCardsSlideForLineup(t *testing.T) {
 	s, _, tt := testStrip(t)
+	// Flat, they show where they are laid out; turned, their middles move less
+	// than their outer edges, toward the middle of the display.
+	s.a.settings.Tilt = 0
+	frame(tt)
+	tt.Advance(time.Second)
 	// The lowest row the last card covers, down its middle.
 	bottom := func() int {
 		img := tt.Image()

@@ -71,6 +71,8 @@ type surface struct {
 	// shift is how far the targets show moved from where they were
 	// registered, as the strip slides in and out: nil for not at all.
 	shift func() ui.Point
+	// bare runs as the secondary button goes down where no target is.
+	bare func()
 	// scroll takes the wheel over the window, reporting whether it did.
 	scroll func(ev ui.ScrollEvent) bool
 	// c is the window's context.
@@ -105,7 +107,10 @@ type hit struct {
 	// place, if set, says where it shows as it is asked, for a target
 	// moved by animated values between drawings.
 	place func() ui.Rect
-	reg   *region
+	// flat, if set, takes a point of the window to where it is on the
+	// target as rect has it, for one that shows slanted.
+	flat func(p ui.Point) ui.Point
+	reg  *region
 	// press runs as the primary button goes down on it, click as it is
 	// released over it, and menu fills its context menu.
 	press func()
@@ -286,8 +291,13 @@ func (v *surface) mount(prepare func() bool, build func()) ui.Element {
 		}).
 		OnPointer(v.pointer)
 	root.ContextMenu(func(m *ui.Menu) {
-		if h := v.hitAt(v.at); h != nil && h.menu != nil {
+		// MyGo asks for the menu as the button goes down, and tells
+		// OnPointer nothing of that press.
+		switch h := v.hitAt(v.at); {
+		case h != nil && h.menu != nil:
 			h.menu(m)
+		case h == nil && v.in && v.bare != nil:
+			v.bare()
 		}
 	})
 	root.Children(func() {
@@ -413,7 +423,11 @@ func (v *surface) hitAt(p ui.Point) *hit {
 	}
 	var found *hit
 	v.visit(func(h *hit) bool {
-		if h.rect().Contains(p) {
+		q := p
+		if h.flat != nil {
+			q = h.flat(p)
+		}
+		if h.rect().Contains(q) {
 			found = h
 			return true
 		}

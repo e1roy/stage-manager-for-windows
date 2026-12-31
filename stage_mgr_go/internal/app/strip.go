@@ -14,6 +14,13 @@ import (
 const (
 	edgeWidth = 2 // pixels at a display's edge that reveal a floating strip
 	autoHide  = 700 * time.Millisecond
+	// edgeCorner is how far, in DIPs, from the ends of a display's edge the
+	// pointer there brings no strip out: it is on its way to what is in the
+	// corner, Start or the menu of a maximized window.
+	edgeCorner = 80
+	// asideFor is how long the strip lets clicks through for the one it
+	// hands on to the window below (handOn).
+	asideFor = 200 * time.Millisecond
 )
 
 // strip is the window of one display's strip: transparent, above other
@@ -39,13 +46,16 @@ type strip struct {
 	clickThrough bool
 	lastInside   time.Time
 	holdUntil    time.Time
-	dragging     bool // a card is dragged
-	holding      bool // the button went down on a card and is still down
-	fullScreen   bool // a full-screen app is on the display
+	handing      bool      // a right click between the cards is to be handed on (handOn)
+	asideUntil   time.Time // it lets clicks through till then, for that click
+	dragging     bool      // a card is dragged
+	holding      bool      // the button went down on a card and is still down
+	fullScreen   bool      // a full-screen app is on the display
 	lastBar      time.Time
 	wasInside    bool
 	edgeSince    time.Time // when the pointer came to the strip's edge
 	hits         []ui.Rect // the cards, in DIPs of the window, as last drawn
+	files        fileDrag  // files dragged over it from another app
 	footerHit    ui.Rect   // the band the overview's button shows in, likewise
 	lineupHit    ui.Rect   // the list of the stage's windows, likewise
 	// reveal is how far it has slid in or out, which the cards and the
@@ -242,13 +252,15 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 		s.a.freshenStage(s.d)
 	}
 	s.wasInside = inside
+	s.followFiles(cur, now)
+	s.handOn(cur, now)
 	if s.a.settings.Mode == settings.Floating {
 		m := s.d.mon.Monitor
 		x0 := m.Left
 		if s.placed {
 			x0 = m.Right - edgeWidth
 		}
-		if cur.X >= x0 && cur.X < x0+edgeWidth && cur.Y >= m.Top && cur.Y < m.Bottom {
+		if cur.X >= x0 && cur.X < x0+edgeWidth && edgeWakes(cur.Y, m, s.scale, s.shown) {
 			// Where another display lies beyond the edge, the pointer
 			// crosses it on its way there: it has to rest a moment.
 			if s.edgeSince.IsZero() {
@@ -300,9 +312,20 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 	// While the overview shows, it takes nothing, as the cards it shows do
 	// not: the overview's window is what the pointer is on.
 	band := s.visible && s.shown && !s.d.inOverview && s.rect.Contains(cur)
-	s.setClickThrough(!(band || inside || onList || s.dragging || s.holding))
+	s.setClickThrough(!(band || inside || onList || s.dragging || s.holding) || now.Before(s.asideUntil))
 	s.setJoined(s.a.joinable(s.d, now))
 	s.approach(cur)
+}
+
+// edgeWakes reports whether the pointer at height y of the edge of display
+// m keeps a floating strip out, or brings it out if it is not shown: then
+// not near the corners.
+func edgeWakes(y int32, m winapi.Rect, scale float64, shown bool) bool {
+	corner := int32(0)
+	if !shown {
+		corner = int32(math.Round(edgeCorner * scale))
+	}
+	return y >= m.Top+corner && y < m.Bottom-corner
 }
 
 // approach brings the overview's panel in as the pointer nears it, from
@@ -387,6 +410,28 @@ func (s *strip) setClickThrough(v bool) {
 	}
 }
 
+// handOn gives a right click between the cards to the window below, the
+// desktop most often, whose menu the user expects there: the strip takes the
+// pointer over its whole band (poll), but shows nothing there to click. It
+// waits for the button to go up, and the strip's window to let go of the
+// pointer with it, or the click made anew would come back here.
+func (s *strip) handOn(cur winapi.Point, now time.Time) {
+	if !s.handing || winapi.RightButtonDown() || winapi.Capturing() {
+		return
+	}
+	s.handing = false
+	if !s.rect.Contains(cur) || s.v.keyAt(s.v.at) != nil {
+		return
+	}
+	s.asideUntil = now.Add(asideFor)
+	s.setClickThrough(true)
+	// Were the strip in the way still, the click would be handed on forever.
+	if under := winapi.Root(winapi.WindowFromPoint(cur)); under != 0 && under != s.hwnd {
+		debugf("strip %s: right click handed on to %x %q", s.d.mon.Device, under, winapi.ClassName(under))
+		winapi.RightClick()
+	}
+}
+
 // setDragging keeps the strip out and taking the pointer while a card is
 // dragged.
 func (s *strip) setDragging(v bool) { s.dragging = v }
@@ -449,6 +494,21 @@ func (s *strip) cardBand() winapi.Rect {
 func (s *strip) toScreen(r ui.Rect) (x, y, w, h float64) {
 	return float64(s.rect.Left) + float64(r.X)*s.scale, float64(s.rect.Top) + float64(r.Y)*s.scale,
 		float64(r.W) * s.scale, float64(r.H) * s.scale
+}
+
+// eye is the height, in DIPs of the strip window, of the eye that sees the
+// cards turned (lean): the middle of the display, as for the flight layer
+// and the overview, whose windows the cards become.
+func (s *strip) eye() float32 {
+	return float32((s.d.eye() - float64(s.rect.Top)) / s.scale)
+}
+
+// sight is how far the cards are seen from, in DIPs.
+func (s *strip) sight() float32 { return sight(s.d.mon.Monitor, s.scale) }
+
+// eye is the height of the middle of the display on the screen, in pixels.
+func (d *display) eye() float64 {
+	return float64(d.mon.Monitor.Top+d.mon.Monitor.Bottom) / 2
 }
 
 // toLocal converts a point on the screen, in pixels, to DIPs of the strip

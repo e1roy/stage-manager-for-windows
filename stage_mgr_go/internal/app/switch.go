@@ -468,6 +468,7 @@ const (
 	actOverview // asked for by the strip's button rather than a card
 	actMove     // the card was dropped in the strip of another display
 	actReorder  // the card was dragged up or down its strip
+	actMerge    // the card was dropped into another of its strip
 	// A window of the list of the stage's windows (lineup.go), as a set
 	// of its own, asks for these.
 	actFront   // to come in front of the others on the stage
@@ -506,7 +507,7 @@ func (a *App) request(act action, d *display, s *set) {
 			a.toggleKeepTogether(s)
 		default:
 			// One with an entry of its own (requestOverview,
-			// requestMove, requestReorder): no card asks for it here, and
+			// requestMove, requestReorder, requestMerge): no card asks for it here, and
 			// doing nothing rather than landing in the log hides nothing.
 			debugf("card request %d has its own entry point", act)
 		}

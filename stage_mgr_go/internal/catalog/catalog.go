@@ -27,8 +27,12 @@ type Window struct {
 	PID     uint32
 	// Rect is the window rectangle, invisible resize borders included,
 	// and Frame the visible frame DWM draws.
+	// Those of a minimized window are where it goes back to.
 	Rect, Frame winapi.Rect
 	Foreground  bool
+	// Iconic tells a minimized window, and Floating an always-on-top one:
+	// only All lists them.
+	Iconic, Floating bool
 	// Z is where the window is in the z-order among those listed with it,
 	// 0 in front.
 	Z int
@@ -113,21 +117,39 @@ func New() *Catalog {
 // Windows lists application windows front-most first. Owned windows such
 // as dialogs are left out: they go wherever their owner goes.
 func (c *Catalog) Windows() []Window {
-	fg := winapi.Foreground()
-	var out []Window
+	out := c.list(false, false)
 	seen := map[uint32]bool{}
-	winapi.EnumWindows(func(h winapi.HWND) bool {
-		if w, ok := c.inspect(h, fg, false); ok {
-			out = append(out, w)
-			seen[w.PID] = true
-		}
-		return true
-	})
+	for _, w := range out {
+		seen[w.PID] = true
+	}
 	for pid := range c.apps {
 		if !seen[pid] {
 			delete(c.apps, pid)
 		}
 	}
+	return unowned(out)
+}
+
+// All lists every window a person may go to, as Task View does: those
+// Windows lists, and the always-on-top and the minimized ones, which are
+// none of the stage's business.
+func (c *Catalog) All() []Window { return unowned(c.list(true, true)) }
+
+func (c *Catalog) list(floating, iconic bool) []Window {
+	fg := winapi.Foreground()
+	var out []Window
+	winapi.EnumWindows(func(h winapi.HWND) bool {
+		if w, ok := c.inspect(h, fg, floating, iconic); ok {
+			out = append(out, w)
+		}
+		return true
+	})
+	return out
+}
+
+// unowned leaves out the windows owned by others listed, and numbers the
+// rest by their place in the z-order.
+func unowned(out []Window) []Window {
 	listed := make(map[winapi.HWND]bool, len(out))
 	for _, w := range out {
 		listed[w.HWND] = true
@@ -149,7 +171,7 @@ func (c *Catalog) Movable() []winapi.HWND {
 	fg := winapi.Foreground()
 	var out []winapi.HWND
 	winapi.EnumWindows(func(h winapi.HWND) bool {
-		if _, ok := c.inspect(h, fg, true); ok {
+		if _, ok := c.inspect(h, fg, true, false); ok {
 			out = append(out, h)
 		}
 		return true
@@ -169,14 +191,15 @@ func ownedByListed(h winapi.HWND, listed map[winapi.HWND]bool) bool {
 }
 
 // inspect tells whether a window is an application window, and floating
-// whether an always-on-top one counts.
-func (c *Catalog) inspect(h, fg winapi.HWND, floating bool) (Window, bool) {
+// and iconic whether an always-on-top and a minimized one count.
+func (c *Catalog) inspect(h, fg winapi.HWND, floating, iconic bool) (Window, bool) {
 	if !winapi.IsWindowVisible(h) || winapi.Root(h) != h {
 		return Window{}, false
 	}
 	// A minimized window belongs to the taskbar: leaving it out keeps an
 	// app the user minimized off the strip as well as off the stage.
-	if winapi.IsIconic(h) {
+	minimized := winapi.IsIconic(h)
+	if minimized && !iconic {
 		return Window{}, false
 	}
 	pid, _ := winapi.ProcessID(h)
@@ -208,8 +231,15 @@ func (c *Catalog) inspect(h, fg winapi.HWND, floating bool) (Window, bool) {
 	if title == "" {
 		return Window{}, false
 	}
-	w := Window{HWND: h, Title: title, Foreground: h == fg}
-	w.Rect, w.Frame = winapi.WindowRect(h), winapi.FrameBounds(h)
+	w := Window{HWND: h, Title: title, Foreground: h == fg, Iconic: minimized, Floating: ex&winapi.WsExTopmost != 0}
+	if minimized {
+		var ok bool
+		if w.Rect, w.Frame, ok = winapi.RestoredFrame(h); !ok {
+			return Window{}, false
+		}
+	} else {
+		w.Rect, w.Frame = winapi.WindowRect(h), winapi.FrameBounds(h)
+	}
 	if w.Frame.W() < 40 || w.Frame.H() < 30 {
 		return Window{}, false
 	}

@@ -37,9 +37,9 @@ Download the installer from [Releases](https://github.com/e1roy/stage-manager-fo
 
 ## Getting started
 
-Once it's running, click a card at the edge of the screen to switch apps. Drag a card onto the desktop to keep two apps on stage together, or press Win+Tab to see every window.
+Once it's running, click a card at the edge of the screen to switch apps. Drag a card onto the desktop to keep two apps on stage together, or hold it over another card for a moment and let go to group the two. Drag files onto a card and wait a moment: its app comes on stage, ready for you to drop them. Press Win+Tab to see every window.
 
-Left-click the tray icon to open the settings, where you can change the strip's position, size and behavior. If there are apps you'd rather leave alone, such as games, add them under Exceptions, or press Ctrl+Shift+D with the app in front; press it again to bring the app back.
+Left-click the tray icon to open the settings, where you can change the strip's position, size and behavior. If there are apps you'd rather leave alone, such as games, add them under Exceptions, or press Ctrl+Shift+D (you can change it under Shortcuts) with the app in front; press it again to bring the app back. A red or green outline and a short message confirm the change.
 
 ## Good to know
 
@@ -57,6 +57,6 @@ Found a problem or have an idea? [Open an issue](https://github.com/e1roy/stage-
 
 ## Acknowledgements
 
-This project grew out of [stage-bar](https://github.com/renkai9418/stage-bar) by [@renkai9418](https://github.com/renkai9418), and its interface is built with [MyGo](https://github.com/egoist/mygo). Thanks to both.
+This project grew out of [stage-bar](https://github.com/renkai9418/stage-bar) by [@renkai9418](https://github.com/renkai9418), and its interface is built with [MyGo](https://github.com/egoist/mygo). Some features, such as grouping cards and switching apps while dragging files, draw on [@wangzzyy](https://github.com/wangzzyy)'s [fork](https://github.com/wangzzyy/stage-manager-for-windows). Thanks to them all.
 
 Released under the [MIT License](LICENSE).

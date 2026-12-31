@@ -183,6 +183,10 @@ type Settings struct {
 	// TortoiseSVN's commit dialog is beside the file manager. An entry is an executable's name without ".exe", for every
 	// copy of it, or its full path, for that one.
 	Companions []string `json:"companions"`
+	// ExceptionKey is the shortcut that makes the app in front an exception,
+	// or no longer one, wherever the user is, as "Ctrl+Shift+D"; "" is none.
+	// Settings from before it was one have DefaultExceptionKey.
+	ExceptionKey string `json:"exceptionKey"`
 	// SplitWindows gives every window a card and a stage of its own, rather
 	// than every app: one click on a card brings back that window alone.
 	SplitWindows bool `json:"splitWindows"`
@@ -225,6 +229,10 @@ type Settings struct {
 	// Language of the words shown; Auto follows Windows.
 	Language i18n.Lang `json:"language,omitempty"`
 }
+
+// DefaultExceptionKey is the shortcut for exceptions unless the user sets
+// another.
+const DefaultExceptionKey = "Ctrl+Shift+D"
 
 // DefaultTilt turns the cards as far as the macOS strip does.
 const DefaultTilt = 6
@@ -280,7 +288,8 @@ func Default() Settings {
 		StagedGray:         0.6,
 		StagedBack:         10,
 		// TortoiseSVN's and TortoiseGit's dialogs all come from these.
-		Companions: []string{"tortoiseproc", "tortoisegitproc"},
+		Companions:   []string{"tortoiseproc", "tortoisegitproc"},
+		ExceptionKey: DefaultExceptionKey,
 		// File Explorer windows are most often used side by side, as
 		// folders to copy between.
 		KeepTogether: []string{"explorer"},
@@ -372,6 +381,7 @@ func (s Settings) Normalize() Settings {
 	if s.Quality != Low && s.Quality != Medium && s.Quality != High {
 		s.Quality = Low
 	}
+	s.ExceptionKey = strings.TrimSpace(s.ExceptionKey)
 	s.Companions = normalizeApps(s.Companions)
 	s.KeepTogether = normalizeApps(s.KeepTogether)
 	// Only the right is kept, as the left is where an unlisted display's

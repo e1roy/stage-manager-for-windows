@@ -483,7 +483,8 @@ func (a *App) syncWinTab() {
 // View does, or puts them back if they are out, as a second Win+Tab closes
 // Task View.
 func (a *App) winTab() {
-	if a.anyOverview() {
+	// Closing already, they are called back instead (reopen).
+	if slices.ContainsFunc(a.overviews(), func(o *overview) bool { return !o.phase.closing() }) {
 		debugf("win+tab: overviews close")
 		a.closeOverviews(nil)
 		return
@@ -491,32 +492,61 @@ func (a *App) winTab() {
 	a.openOverviews(a.displays, time.Now())
 }
 
-// exceptionShortcut makes the app in front an exception, or no longer one.
-const exceptionShortcut = "Ctrl+Shift+D"
-
-// wantsExceptionKey reports whether exceptionShortcut is taken: with no
-// managed display there is nothing to leave an app out of, and the apps
-// that use the same keys have them back.
-func (a *App) wantsExceptionKey() bool {
-	return !a.quitting && slices.ContainsFunc(a.displays, a.managed)
+// wantedExceptionKey is the shortcut for exceptions to take, as the settings
+// have it, or "": with no managed display there is nothing to leave an app
+// out of, and the apps that use the same keys have them back. So has the
+// settings window, while it records a shortcut: Windows would keep the keys
+// pressed from it.
+func (a *App) wantedExceptionKey() string {
+	if a.quitting || a.recordingKey || !slices.ContainsFunc(a.displays, a.managed) {
+		return ""
+	}
+	return a.settings.ExceptionKey
 }
 
 func (a *App) syncExceptionKey() {
-	want := a.wantsExceptionKey()
+	want := a.wantedExceptionKey()
 	if want == a.exceptionKey {
+		if want == "" {
+			a.exceptionKeyTaken = false
+		}
 		return
 	}
-	if !want {
-		mygo.GlobalShortcut.Unregister(exceptionShortcut)
-		a.exceptionKey = false
+	if a.exceptionKey != "" {
+		mygo.GlobalShortcut.Unregister(a.exceptionKey)
+		a.exceptionKey = ""
+	}
+	if want == "" {
+		a.exceptionKeyTaken = false
 		return
 	}
 	// Windows refuses it while another program has registered the same keys.
-	if err := mygo.GlobalShortcut.Register(exceptionShortcut, a.toggleException); err != nil {
-		log.Println("stagebar: taking "+exceptionShortcut+":", err)
+	if err := mygo.GlobalShortcut.Register(want, a.toggleException); err != nil {
+		if !a.exceptionKeyTaken {
+			log.Println("stagebar: taking "+want+":", err)
+		}
+		a.exceptionKeyTaken = true
 		return
 	}
-	a.exceptionKey = true
+	a.exceptionKey, a.exceptionKeyTaken = want, false
+}
+
+// recordKey lets go of the shortcut for exceptions while the settings record
+// one, on, and takes it, or the one recorded, after.
+func (a *App) recordKey(on bool) {
+	a.recordingKey = on
+	a.syncHooks()
+}
+
+// keyFree reports whether Windows would give the app the shortcut key: it
+// does not while another program has it, or it is Windows' own.
+func (a *App) keyFree(key string) bool {
+	if err := mygo.GlobalShortcut.Register(key, func() {}); err != nil {
+		debugf("shortcut %s: %v", key, err)
+		return false
+	}
+	mygo.GlobalShortcut.Unregister(key)
+	return true
 }
 
 // toggleException makes the app of the window in front an exception, which
@@ -542,10 +572,15 @@ func (a *App) toggleException() {
 	if sw := a.settingsUI; sw != nil {
 		sw.win.Update(sw.load)
 	}
+	w, listed := a.freed(h)
 	if !on {
 		// No event tells of the foreground, as it did not change: follow it
 		// here, or the app would be in front without being on the stage.
 		a.onForeground(h)
+		w, listed = a.listed(h)
+	}
+	if listed {
+		a.tellException(w, !on)
 	}
 }
 
@@ -866,6 +901,7 @@ func (a *App) poll() {
 	// After the strips: a corner button joined to a strip's panel comes in
 	// as the panel does.
 	a.watchCorner(cur, now)
+	a.notice.follow()
 }
 
 // pollRate measures how long the pointer poll waits for the main thread,

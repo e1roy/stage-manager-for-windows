@@ -98,6 +98,17 @@ func TestSnapshots(t *testing.T) {
 		x, y := center(d.layout.cards[1])
 		tt.MoveTo(ui.Point{X: x, Y: y})
 	})
+	// Held over the card below, a card is about to go into it.
+	for i, name := range []string{"strip-merge.png", "strip-merge-set.png"} {
+		mon := d.mon
+		shoot(name, s.view, 220, 1000, func(tt *ui.Tester) {
+			c := d.layout.cards[1-i]
+			holdCard(tt, s, 2-i, c.Y+c.H/2+8)
+			tt.Advance(mergeDwell)
+		})
+		d.mon, a.cardDrag, s.dragging = mon, nil, false
+		clear(d.cards)
+	}
 	// Back from 画图 to Notepad, the card of 画图 is marked as the stage
 	// last left.
 	names := []string{}
@@ -389,6 +400,27 @@ func TestSnapshots(t *testing.T) {
 	shoot("settings-wide.png", sw.view, 1100, 600, nil)
 	// Too narrow for the sidebar's names, it keeps their icons.
 	shoot("settings-narrow.png", sw.view, 600, 800, nil)
+	// The shortcut for exceptions changed, one another program has, removed,
+	// and recording another; the last in a narrow window.
+	sw.recordKey, sw.keyFree = func(bool) {}, func(string) bool { return false }
+	sw.tab.Set(shortcutsTab)
+	sw.s.ExceptionKey = "Ctrl+Alt+E"
+	sw.sync()
+	a.exceptionKeyTaken = true
+	shoot("shortcuts-taken.png", sw.view, 760, 160, nil)
+	a.exceptionKeyTaken = false
+	refuse := func(tt *ui.Tester) {
+		tt.Click("Ctrl+Alt+E")
+		tt.Frame()
+		tt.Key(ui.Ctrl, ui.KeyC)
+	}
+	shoot("shortcuts-everyday.png", sw.view, 760, 160, refuse)
+	shoot("shortcuts-narrow.png", sw.view, 480, 160, func(tt *ui.Tester) { tt.Click("Ctrl+Alt+E") })
+	sw.s.ExceptionKey = ""
+	sw.sync()
+	shoot("shortcuts-none.png", sw.view, 760, 160, nil)
+	sw.s.ExceptionKey = settings.DefaultExceptionKey
+	sw.sync()
 	// The pointer resting on the info mark after a title shows its tip.
 	tipAt := func(tt *ui.Tester) {
 		if r, ok := tt.Find(a.tr().CardsAt); ok {
@@ -422,6 +454,23 @@ func TestSnapshots(t *testing.T) {
 	sw.tab.Set(aboutTab)
 	shoot("settings-update-failed.png", sw.view, 760, 1000, nil)
 	a.checkFailed = false
+	// What the shortcut for exceptions shows, over a light and a dark window.
+	for _, joined := range []bool{true, false} {
+		name := map[bool]string{true: "joined", false: "left"}[joined]
+		for theme, bg := range map[string]string{"light": "#f3f3f3", "dark": "#1c1c1f"} {
+			n := testNotice(joined)
+			n.icon = ui.NewBitmap(fakeIcon(3))
+			shoot(fmt.Sprintf("notice-ring-%s-%s.png", name, theme), func() {
+				ui.Box().Style(fillWindow, style.Background(style.Hex("#4a6178")))
+				ui.Box().Style(pos(ringPad+ringWidth, ringPad+ringWidth, 400-2*ringWidth, 260-2*ringWidth), style.Radius(windowRadius), style.Background(style.Hex(bg)))
+				n.ringView()
+			}, 400+2*ringPad, 260+2*ringPad, nil)
+			shoot(fmt.Sprintf("notice-pill-%s-%s.png", name, theme), func() {
+				ui.Box().Style(fillWindow, style.Background(style.Hex(bg)))
+				n.pillView()
+			}, pillWidth, pillHeight, nil)
+		}
+	}
 	// The tray icon with the dot, as the tray shows it.
 	if icon, err := os.ReadFile(filepath.Join("..", "..", "resources", "icon.png")); err == nil {
 		if data, err := dotted(icon, dottedSize); err == nil {

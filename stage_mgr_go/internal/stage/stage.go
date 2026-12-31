@@ -262,6 +262,21 @@ func (d *Display) Move(app string, at int) {
 	d.sets = slices.Insert(d.sets, min(max(at, 0), len(d.sets)), s)
 }
 
+// Merge puts the set of app from into the set of app into, in the slot that
+// one has, as when its card is dropped on the other: they come on the stage
+// together from then on. From's apps come first, so that the card dropped is
+// the one that stays. The apps on the stage are no set to merge: others join
+// them there (Switch). It reports whether it did.
+func (d *Display) Merge(from, into string) bool {
+	i, j := d.setIndex(from), d.setIndex(into)
+	if i < 0 || j < 0 || i == j || d.OnStage(from) || d.OnStage(into) {
+		return false
+	}
+	d.sets[j] = append(slices.Clone(d.sets[i]), d.sets[j]...)
+	d.sets = slices.Delete(d.sets, i, i+1)
+	return true
+}
+
 // Leave takes an app off the stage into a set of its own at the top of
 // the strip, as when all its windows are closed.
 func (d *Display) Leave(app string) {

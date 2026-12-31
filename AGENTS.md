@@ -84,7 +84,8 @@ stage_mgr_go/
       app.go          App/display/group/set 结构、Start、显示器同步、refresh、初始舞台、游离/逃逸窗口
       events.go       WinEvent 处理、前台跟随、点击壁纸、指针轮询、Win+Tab 打开概览
       drag.go         拖动窗口：拖到另一台显示器时那边的舞台让位、松手、拖进侧边栏、Win+Shift+方向键后的跟随
-      carddrag.go     拖动卡片：松手去向（aim：回原位/侧边栏内排序/加入舞台/搬到另一台显示器的侧边栏）、让位布局、moveSet/reorder
+      carddrag.go     拖动卡片：松手去向（aim：回原位/侧边栏内排序/合并到另一张卡片/加入舞台/搬到另一台显示器的侧边栏）、让位布局、moveSet/reorder/merge；在另一张卡片上停 `mergeDwell` 才合并，拖过它的中线（`passCard`）它才让位
+      filedrag.go     从其他应用拖着文件在卡片上停 `fileDwell`（500ms）就切换到它：用 MyGo 的 `OnFileDragHover` 只观察、不接收文件；卡片自己滑到静止的指针下不算“拖到”，否则切换后会来回跳（有单测）
       switch.go       舞台切换、真实窗口交接（handover）、切换排队/打断、卡片动作（action/request）
       motion.go       弹簧参数（ω/ζ）与窗口飞行的运动模型 `glide`：打断时继承位置和速度（有单测）；新动画从这里取弹簧，不要就地写参数
       flights.go      每台显示器一层的飞行层：静帧在卡片和舞台间飞行、阴影交接
@@ -93,7 +94,7 @@ stage_mgr_go/
       strip.go        侧边栏窗口：摆放、AppBar、浮动显示/隐藏、点击穿透；收到 `TaskbarCreated`（Explorer 重启）后重新占位
       stripview.go    侧边栏界面：卡片、透视、悬停、拖动、右键菜单、悬停时右上角的关闭按钮（关掉整张卡片的窗口）、底部概览面板、上一个舞台的虚线框（`MarkPrevious`）、台前那张卡片的“幽灵”样式（`AllStages`：半透明加灰度、右下角绿色对钩，指针移上去或点击都左右震动一下；刚点卡片切过来的 `StagedBack` 秒内再点它则回到上一个舞台，`App.backTo`）
       autohide.go     浮动侧边栏给全屏应用和例外应用让位（`AutoHideSidebar`）：`fullScreen` 判断全屏（`winapi/fullscreen.go`），事件驱动，`refresh` 兜底
-      layout.go       纯几何：卡片布局、窗口叠放、图标位置、右侧镜像（有单测）
+      layout.go       纯几何：卡片布局、窗口叠放、图标位置、右侧镜像；`lean` 让所有卡片共用一个灭点（显示器竖直方向的中线，与 macOS 一致），`sight` 是视距（显示器长边的三分之一，屏幕越大越平缓），侧边栏、飞行层、概览画倾斜的窗口都要带上它，否则交接时会跳（有单测）
       media.go        静帧（PrintWindow）与图标缓存、内存预算（Quality / LightFlights）
       rest.go         飞行静帧的闲置压缩：`restAfter` 没用过的飞行图无损压缩（flate）后放掉原图，悬停、切换、打开概览前由 `media.prepare` 在 goroutine 里解压；收起后把内存还给系统；GC 余量 `gcPercent`（有单测）
       idle.go         整屏窗口（飞行层、概览）隐藏 `idleAfter`（45s）后以 8×8 像素短暂显示、画两帧再隐藏，让 MyGo 把整屏大小的交换链缓冲换成小的（`idleWindow`：`hid`/`stop`/`shrink`）
@@ -101,10 +102,12 @@ stage_mgr_go/
       peek.go         任务栏缩略图 peek 时临时放回被停放的窗口
       lineup.go       舞台窗口列表：舞台有多个窗口时在侧边栏顶部列出它们的 DWM 实时缩略图（不用 PrintWindow），指针下的小框按 `lineupLift` 放大、缩略图同步；点击移到最前、悬停关闭、右键收进侧边栏；开关是 `StageList`
       tint.go         舞台窗口列表小框的底色：从屏幕上该窗口的缩略图取色，排除黑/白/灰后按色相直方图找主色，标题栏/状态栏一带加权，再在 OKLCH 里压成同样深的底色（纯逻辑，有单测）
-      overview.go     “所有窗口”概览（类 Mission Control）：侧边栏底部按钮打开，铺开本显示器所有窗口，点选切换舞台；Win+Tab 时每个显示器各开一个（与 Windows 任务视图一致），任意一个收起时全部收起
+      overview.go     “所有窗口”概览（类 Mission Control）：侧边栏底部按钮打开，铺开本显示器所有窗口（包括例外应用、置顶和最小化的窗口，`overviewWindows`），点选切换舞台；Win+Tab 时每个显示器各开一个（与 Windows 任务视图一致），任意一个收起时全部收起
       corner.go       左下角触发角：Win11 任务栏居中且关闭小组件时，在显示器左下角盖一个不抢焦点的小窗口，靠近时显示标记，点击打开概览；侧边栏在左侧时它与侧边栏底部的概览面板“合体”（`joined`）：面板贴到左边和任务栏顶，触发角与面板同宽，两个窗口一起显示、一起亮、一起按下，画成一个四角圆角的按钮
       glass.go        概览面板（及合体的触发角）的毛玻璃：面板从看不见到出现的那一刻，在 goroutine 里 `CaptureScreen` 截下按钮后面的屏幕，缩小后做三次盒式模糊（近似高斯，耗时与半径无关），面板和触发角各画它的一段；不透明度与模糊半径是设置项 `PanelOpacity` / `PanelBlur`（纯算法有单测）
-      settingsview.go 设置窗口：左侧导航（`nav`，窗口窄于 `compactBelow` 时只留图标）列出通用/侧边栏/舞台/所有窗口/例外/关于 六页，页名固定在内容上方；每行只有标题和控件，说明文字和各选项的解释放进标题后 ⓘ 的悬停提示（`form.title`），分组的说明同样（`form.group`）
+      notice.go       Ctrl+Shift+D 的提示：窗口四周亮一圈描边、所在显示器底部弹出一条“应用名 已加入台前调度 / 从台前调度中移除”，绿色是加入、红色是移除，1.6s 后淡出；两个窗口都点得穿、不抢焦点
+      controls.go     把 MyGo 自带控件的几个词（录制快捷键时的提示等）换成界面语言
+      settingsview.go 设置窗口：左侧导航（`nav`，窗口窄于 `compactBelow` 时只留图标）列出通用/侧边栏/舞台/所有窗口/例外/快捷键/关于 七页，页名固定在内容上方；每行只有标题和控件，说明文字和各选项的解释放进标题后 ⓘ 的悬停提示（`form.title`），分组的说明同样（`form.group`）
       tray.go 托盘；debug.go 调试日志、看门狗、帧统计与主线程慢任务计时
       update.go       检查更新：启动 10s 后、之后每 6h 在 goroutine 里读 `.version`，有新版本时给托盘图标画红点、托盘菜单加第一项；设置窗口左侧导航的“关于”和页面按 `a.newer()` 画红点，页面同时显示本地版本和最新版本（`a.published`），旁边有立即再查一次的按钮（检查中置灰）
       *_test.go       无头测试：layout、lineup、stripview、staged、set、corner、flights、phases、iconfit、peek、update、snapshot、settingsview、perf（静止不要帧 + 基准测试）
@@ -128,7 +131,7 @@ stage_mgr_go/
 - **停放而不是最小化**：隐藏窗口一律走 `parking.Service`（移到同一显示器旁的桌面外，保持 DPI），每次变动写日志。绕过它直接 `SetWindowPos` 移走窗口，崩溃后窗口就回不来了。开启 `HideInactive` 时最小化台前窗口分两种（设置 `MinimizeToStrip`，默认关）：关着时交给 Windows，窗口进任务栏，`settleMinimize` 在舞台上没有别的窗口时换回上一个舞台（`Previous`），否则舞台不变、焦点若落到停放的窗口上就拉回舞台；打开时经 `events.go` 的异步还原再走正常切换，把所在舞台组合收进侧边栏并换回上一个舞台（台前窗口的最小化/还原动画因此一直关着，见 `events.go: syncCalm`，否则会先缩进任务栏再放大回来）。点标题栏的最小化按钮不走这条路：`HookMinButton`（只在 `MinimizeToStrip` 打开时装）在点击到达窗口前吞掉它，直接 `switchStage`，窗口不会先消失再出现；点任务栏上台前窗口的按钮也一样截下（`aimTaskbar`）；Win+Down、不回答 HTMINBUTTON 的自绘标题栏、任务栏按钮还没列出来时的点击仍走异步还原；其他最小化窗口仍交给任务栏。Win+D/Win+M 通过独立低级钩子 `HookWinDesktop` 清空受管理舞台，不切换还原；关闭隐藏非台前窗口时释放钩子。
 - **显式状态机**：有先后顺序的生命周期用一个阶段枚举加迁移表表示，不要用几个布尔量拼：`switch.go` 的 `hold`（舞台归谁：无 / 切换 / 概览，`take`/`letGo`）、`flights.go` 的 `tripPhase`（`tripNext`）、`overview.go` 的 `overviewPhase`（`overviewNext`）、`events.go` 的 `minimizeStep`。`trip` 和 `overview` 的迁移一律走 `to(...)`，它拒绝表里没有的迁移，晚到的定时器和事件因此不会把阶段往回拨；`hold` 只能由持有者 `letGo`。新增阶段先改表，再在 `phases_test.go` 里补路线。
 - **分层**：`winapi` 不持有应用状态；`stage` 不认识 HWND（规则改动先在 `stage` 里写测试）；纯几何放 `layout.go`。新逻辑放进对应层，别把 Win32 调用塞进 `stage`/`settings`。
-- **例外应用不归舞台管**：`settings.Companions` 里的应用由 `App.listWindows` 分到 `a.free`，不进 `a.windows`，所以没有卡片、不拍静帧、不停放、不接管最小化。重新列窗口一律用 `a.listWindows()`，不要直接调 `a.cat.Windows()`，也不要在各处零散判断例外。Ctrl+Shift+D（`events.go: toggleException`，用 MyGo 的 `GlobalShortcut` 注册，由 `syncHooks` 统一装卸）切换前台应用是不是例外。
+- **例外应用不归舞台管**：`settings.Companions` 里的应用由 `App.listWindows` 分到 `a.free`，不进 `a.windows`，所以没有卡片、不拍静帧、不停放、不接管最小化。唯一的例外是概览：它要显示所有窗口，打开期间会给它们拍静帧并停放（全屏的不停放），收起时原样放回，舞台不变。重新列窗口一律用 `a.listWindows()`，不要直接调 `a.cat.Windows()`，也不要在各处零散判断例外。Ctrl+Shift+D（`events.go: toggleException`，用 MyGo 的 `GlobalShortcut` 注册，由 `syncHooks` 统一装卸；按键是设置项 `ExceptionKey`，空为不用，在“快捷键”页录制，录制期间先放开它）切换前台应用是不是例外。
 - **依赖**：除 MyGo 外不引入第三方依赖，不用 cgo。Windows 专用文件加 `//go:build windows`。
 - **设置**：新增设置项要同时改 `Settings`、`Default()`、`Normalize()`（如有范围）、`Equal/Clone`（如是引用类型）、`settingsview.go` 和 `applySettings`。
 - **界面文字**：用户看得到的字一律走 `a.tr()`（`i18n.Strings`），不要在代码里写死中文。新增文字要在 `i18n.Strings` 加字段并补齐四种语言，`TestComplete` 会检查缺失和格式动词是否一致。设置里语言为空表示跟随 Windows 显示语言。

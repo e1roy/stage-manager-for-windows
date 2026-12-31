@@ -548,8 +548,15 @@ func (l *layer) cut(list []flight, over func(fl *flight) (pose, bool)) {
 		at, real := over(fl)
 		if !real {
 			if at.w > 0 {
-				// A card, turned and lifted, reaches a little past its place.
-				keep = append(keep, rectOf(at).Inset(-int32(at.h/12)))
+				// A card, turned and lifted, reaches a little past its place,
+				// and its far edge as far again as it leans.
+				r := rectOf(at).Inset(-int32(at.h / 12))
+				w, h := float32(at.w/l.scale), float32(at.h/l.scale)
+				_, top := turnedPoint(w, 0, w, l.eye(at), at.tilt, l.sight(), false)
+				_, bottom := turnedPoint(w, h, w, l.eye(at), at.tilt, l.sight(), false)
+				r.Top += int32(min(float64(top)*l.scale, 0))
+				r.Bottom += int32(max(float64(bottom-h)*l.scale, 0))
+				keep = append(keep, r)
 			}
 			continue
 		}
@@ -698,7 +705,7 @@ func (f *flights) cardPoses(d *display, ws []catalog.Window, live bool) map[wina
 		card := l.cards[i]
 		for j, r := range set.stack(card, right) {
 			if h := set.windows[j].HWND; want[h] {
-				x, y, w, ht := s.toScreen(lifted(card, r, lift, right))
+				x, y, w, ht := s.toScreen(s.seated(card, r, lift, tilt))
 				out[h] = pose{x: x, y: y, w: w, h: ht, tilt: tilt * turnSign(right)}
 			}
 		}
@@ -1445,6 +1452,16 @@ func (l *layer) reportTrip(t *trip) {
 		len(l.list), float64(px)/1e6, l.rect.W(), l.rect.H(), l.low, l.hole != 0))
 }
 
+// eye is how far below the top of a window at at, in DIPs, the eye is that
+// sees it turned (lean): level with the middle of the display, as for the
+// strip's cards.
+func (l *layer) eye(at pose) float32 {
+	return float32((float64(l.rect.Top+l.rect.Bottom)/2 - at.y) / l.scale)
+}
+
+// sight is how far that eye is from the display, in DIPs.
+func (l *layer) sight() float32 { return sight(l.rect, l.scale) }
+
 // draw shows a window's still at a pose given in screen pixels, casting
 // sh; the zero shade casts none. Its outermost edge DIPs are left out, for
 // the line around the window: drawn here with line, else the real one shows
@@ -1460,7 +1477,7 @@ func (l *layer) draw(still *ui.Bitmap, at pose, op float32, sh shade, square, ed
 	if at.tilt < 0 {
 		originX = 1
 	}
-	turned := style.Of(style.Origin(originX, 0.5), style.RotateY(at.tilt), style.Perspective(cardPerspective), style.Opacity(op))
+	turned := style.Of(style.Origin(originX, 0.5), style.Skew(0, lean(l.eye(at)-h/2, at.tilt, l.sight())), style.RotateY(at.tilt), style.Perspective(l.sight()), style.Opacity(op))
 	drawStill(still, ui.Rect{X: x, Y: y, W: w, H: h}, stillRadius(h)*(1-square), sh, edge, line, turned)
 }
 

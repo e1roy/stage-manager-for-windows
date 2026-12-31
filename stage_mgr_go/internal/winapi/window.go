@@ -333,17 +333,32 @@ func RestoredRect(h HWND) (r Rect, maximized bool, ok bool) {
 		return Rect{}, false, false
 	}
 	const restoreToMaximized = 0x2
-	n := wp.NormalPosition
-	mon := MonitorFromRect(n)
-	mi := monitorInfo(mon)
 	if wp.Flags&restoreToMaximized != 0 {
-		return mi.Work, true, true
+		return monitorInfo(MonitorFromRect(wp.NormalPosition)).Work, true, true
 	}
+	return wp.normal(h), false, true
+}
+
+// NormalRect is where a window goes, on the screen, once it is neither
+// minimized, maximized nor snapped: for a window that is none of them, where
+// it is.
+func NormalRect(h HWND) (Rect, bool) {
+	wp := windowPlacement{Length: uint32(unsafe.Sizeof(windowPlacement{}))}
+	if !boolCall(procGetWindowPlacement, uintptr(h), uintptr(unsafe.Pointer(&wp))) {
+		return Rect{}, false
+	}
+	return wp.normal(h), true
+}
+
+// normal is the normal position of the placement of window h, on the screen.
+func (wp windowPlacement) normal(h HWND) Rect {
+	n := wp.NormalPosition
 	// Placement is in workspace coordinates unless the window is a tool window.
-	if ExStyle(h)&WsExToolWindow == 0 {
-		n = n.Offset(mi.Work.Left-mi.Monitor.Left, mi.Work.Top-mi.Monitor.Top)
+	if ExStyle(h)&WsExToolWindow != 0 {
+		return n
 	}
-	return n, false, true
+	mi := monitorInfo(MonitorFromRect(n))
+	return n.Offset(mi.Work.Left-mi.Monitor.Left, mi.Work.Top-mi.Monitor.Top)
 }
 
 // MoveRestored changes where a minimized window goes back to, p in screen

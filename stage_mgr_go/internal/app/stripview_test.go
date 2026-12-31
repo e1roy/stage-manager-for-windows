@@ -25,6 +25,7 @@ func testStrip(t *testing.T) (*strip, *[]request, *ui.Tester) {
 	a.act = func(act action, _ *display, s *set) { got = append(got, request{act, s.key}) }
 	d := newDisplay(winapi.Monitor{})
 	d.mon.Work = winapi.Rect{Right: 2000, Bottom: 900}
+	d.mon.Monitor = d.mon.Work
 	for i, app := range []string{"mail", "notes"} {
 		w := catalog.Window{HWND: winapi.HWND(i + 1), Title: app, App: app, Frame: winapi.Rect{Right: 1600, Bottom: 1000}}
 		d.sets = append(d.sets, newSet([]*group{{app: app, name: app, windows: []catalog.Window{w}, z: i}}))
@@ -142,6 +143,28 @@ func TestContextMenu(t *testing.T) {
 	frame(tt)
 	if len(*got) != 1 || (*got)[0] != (request{actClose, "mail"}) {
 		t.Fatalf("requests %v", *got)
+	}
+}
+
+// A right click between the cards goes on to what is below the strip; one
+// on a card and a left click do not.
+func TestRightClickBetweenCardsGoesOn(t *testing.T) {
+	s, _, tt := testStrip(t)
+	n := 0
+	s.v.bare = func() { n++ }
+	last := s.d.layout.cards[1]
+	empty := ui.Point{X: last.X + last.W/2, Y: last.Y + last.H + 80}
+	tt.ClickAt(empty)
+	if n != 0 {
+		t.Fatal("handed on a left click")
+	}
+	tt.RightClickAt(empty)
+	if m := tt.Menu(); n != 1 || len(m) != 0 {
+		t.Fatalf("handed on %d clicks, menu %v", n, m)
+	}
+	tt.RightClickAt(centerPt(last))
+	if m := tt.Menu(); n != 1 || len(m) == 0 {
+		t.Fatalf("on a card: handed on %d clicks, menu %v", n-1, m)
 	}
 }
 

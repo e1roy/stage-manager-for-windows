@@ -195,6 +195,7 @@ func (s *strip) view() {
 		d.scroll = min(max(d.scroll+ev.DY, 0), d.layout.maxScroll(d.viewH))
 		return true
 	}
+	v.bare = func() { s.handing = true }
 	// The targets show where the strip slid them.
 	v.shift = func() ui.Point {
 		if s.reveal == nil {
@@ -202,7 +203,7 @@ func (s *strip) view() {
 		}
 		return ui.Point{X: s.reveal.Peek()}
 	}
-	v.mount(s.layoutPass, func() {
+	root := v.mount(s.layoutPass, func() {
 		ui.Watch(size.Get, func(_, _ ui.Size) { v.redraw() })
 		s.reveal = ui.NewAnimated(s.revealTarget(), s.revealMotion())
 		ui.Watch(s.reveal.Get, s.slide)
@@ -216,6 +217,7 @@ func (s *strip) view() {
 			v.region(stripFront, s.drawFront)
 		})
 	})
+	root.OnFileDragHover(func(over bool) { s.files.over = over })
 }
 
 // The regions of a strip besides its cards': what shows under them, the
@@ -586,9 +588,9 @@ type cardAnims struct {
 	dx, dy, gap, shake *ui.Animated
 	tilt, lift         *ui.Animated
 	// ghost is how far it is the stage's ghost, close and label how far
-	// its close button and its name show, and mark its outline as the
-	// stage last left.
-	ghost, close, label, mark *ui.Animated
+	// its close button and its name show, mark its outline as the stage
+	// last left, and merge that as the card another goes into.
+	ghost, close, label, mark, merge *ui.Animated
 }
 
 // offset is how far across and down the card shows from its slot.
@@ -648,6 +650,7 @@ func (s *strip) cardRow(key string) {
 		close: ui.NewAnimated(0, fadeQuick),
 		label: ui.NewAnimated(0, fadeQuick),
 		mark:  ui.NewAnimated(b2f(g != nil && s.marks(g)), markFade),
+		merge: ui.NewAnimated(0, fadeQuick),
 	}
 	v.aim(an.x, s.snap(box.X), cardSlide)
 	v.aim(an.y, s.snap(box.Y), cardSlide)
@@ -827,7 +830,10 @@ func (s *strip) cardBody(key string, an *cardAnims) {
 	// will not come, holding the main thread up mid-drag.
 	// The button that closes the card is the card's too.
 	on := v.hovered(tk) || v.hovered(part("close"))
-	hovered := (st.dragging || on && a.cardDrag == nil) && !landing
+	// Files dragged onto it from another app light it up as the pointer
+	// does, which they keep from it (filedrag.go).
+	files := s.files.card == key && !g.staged
+	hovered := (st.dragging || (on || files) && a.cardDrag == nil) && !landing
 	// The pointer coming onto the stage's card shakes it too, as a click
 	// does: it has nothing to bring, and it says so before the click that
 	// would ask. The shake moves the card from under the pointer and back, so
@@ -855,9 +861,15 @@ func (s *strip) cardBody(key string, an *cardAnims) {
 	}
 	v.aim(an.tilt, tilt, cardTurn)
 	lift := float32(1)
+	target := a.cardDrag.into(d)
+	merging, into := target != "" && st.dragging, target == key
 	switch {
 	case held && !st.moved && !g.staged:
 		lift = 0.96
+	case merging:
+		lift = mergeLift
+	case into:
+		lift = mergedLift
 	case st.dragging:
 		lift = 1.08
 	case live:
@@ -892,6 +904,15 @@ func (s *strip) cardBody(key string, an *cardAnims) {
 	t.place = func() ui.Rect {
 		x, y := an.offset()
 		return ui.Rect{X: an.x.Peek() + x, Y: an.y.Peek() + y, W: box.W, H: box.H}
+	}
+	// eye is how far below the card's top the eye is that sees it turned.
+	eye := func() float32 { return s.eye() - an.y.Peek() - an.dy.Peek() }
+	// Turned, the card slants toward the middle of the display, off its
+	// place by more than the gap to the next one near the display's ends.
+	t.flat = func(p ui.Point) ui.Point {
+		at := t.place()
+		p.Y = at.Y + flatHeight(p.X-at.X, p.Y-at.Y, at.W, eye(), an.tilt.Peek(), s.sight(), right)
+		return p
 	}
 	t.cursor = cursor
 	t.click = click
@@ -938,7 +959,8 @@ func (s *strip) cardBody(key string, an *cardAnims) {
 	ui.Box().Style(posRect(local), ui.LiveOpacity(func() float32 { return shown * (1 - an.ghost.Get()*fade) })).Children(func() {
 		windows := ui.Box().Style(posRect(local), ui.LivePose(func() style.Transform {
 			p := origin
-			p.Scale, p.RotateY, p.Perspective = an.lift.Get(), an.tilt.Get()*sign, cardPerspective
+			p.Scale, p.RotateY, p.Perspective = an.lift.Get(), an.tilt.Get()*sign, s.sight()
+			p.SkewY = lean(s.eye()-an.y.Get()-an.dy.Get()-box.H/2, p.RotateY, p.Perspective)
 			return p
 		}))
 		if ghosted {
@@ -946,6 +968,7 @@ func (s *strip) cardBody(key string, an *cardAnims) {
 		}
 		windows.Children(func() {
 			s.previousMark(g, stack, an)
+			s.mergeMark(stack, an, into)
 			var gray func() float32
 			if ghosted && grayK > 0 {
 				gray = func() float32 { return an.ghost.Get() * grayK }
@@ -958,7 +981,7 @@ func (s *strip) cardBody(key string, an *cardAnims) {
 			// windows, every one of a set of several, as its menu's last
 			// item does: out there, it hides little of the window. It is
 			// drawn with the windows, so it turns and lifts as they do.
-			closing := live && !st.dragging
+			closing := live && !st.dragging && !files
 			v.aim(an.close, b2f(closing), fadeQuick)
 			if !closing && an.close.Peek() == 0 {
 				return
@@ -978,7 +1001,7 @@ func (s *strip) cardBody(key string, an *cardAnims) {
 					cx, cy := f.X+f.W, f.Y
 					ow := originX * box.W
 					cx, cy = ow+(cx-ow)*lift, box.H/2+(cy-box.H/2)*lift
-					cx, cy = turnedPoint(cx, cy, box.W, box.H, tilt, cardPerspective, right)
+					cx, cy = turnedPoint(cx, cy, box.W, eye(), tilt, s.sight(), right)
 					at := t.place()
 					return ui.Rect{X: at.X + cx - half, Y: at.Y + cy - half, W: cardCloseSize, H: cardCloseSize}
 				}
@@ -1006,7 +1029,7 @@ func (s *strip) cardBody(key string, an *cardAnims) {
 			cx, cy := b.X+b.W/2, b.Y+b.H/2
 			stageBadge(b, func() style.Transform {
 				tilt := an.tilt.Get()
-				x, y := turnedPoint(cx, cy, box.W, box.H, tilt, cardPerspective, right)
+				x, y := turnedPoint(cx, cy, box.W, s.eye()-an.y.Get()-an.dy.Get(), tilt, s.sight(), right)
 				return style.Transform{X: x - cx, Y: y - cy, Scale: 0.5 + 0.5*an.ghost.Get(), RotateY: badgeTurn * tilt * sign, Perspective: badgePerspective}
 			})
 		})
@@ -1124,6 +1147,17 @@ func (s *strip) previousMark(g *set, stack []ui.Rect, an *cardAnims) {
 		style.BorderStyle(style.Dashed), ui.LiveOpacity(an.mark))
 }
 
+// mergeMark outlines a card's windows while another is about to go into it.
+func (s *strip) mergeMark(stack []ui.Rect, an *cardAnims, on bool) {
+	s.v.aim(an.merge, b2f(on), fadeQuick)
+	if !on && an.merge.Peek() == 0 {
+		return
+	}
+	r, radius := markRect(stack)
+	ui.Box().Style(posRect(r), style.Radius(radius), style.Background(mergeFill), style.BorderWidth(markWidth), style.BorderColor(s.outline(markColor)),
+		ui.LiveOpacity(an.merge))
+}
+
 // marks reports whether the card of set g is marked as the stage last
 // left.
 func (s *strip) marks(g *set) bool {
@@ -1153,6 +1187,8 @@ var (
 	// markLighten is how far the accent is mixed toward white for the outline.
 	markLighten = float32(0.4)
 	markFade    = fadeOver(240 * time.Millisecond)
+	// mergeFill fills the outline of a card another is about to go into.
+	mergeFill = style.RGBA(255, 255, 255, 0.18)
 )
 
 // motion says what moves in the strip, for the debug log.
@@ -1187,7 +1223,7 @@ func (s *strip) dragPoses(g *set, box ui.Rect, ox, oy, lift, tilt float32) map[w
 		if st == nil {
 			continue
 		}
-		x, y, pw, ph := s.toScreen(lifted(card, stack[i], lift, right))
+		x, y, pw, ph := s.toScreen(s.seated(card, stack[i], lift, tilt))
 		p := pose{x: x, y: y, w: pw, h: ph, tilt: tilt * turnSign(right)}
 		poses[w.HWND] = p
 		// Held however long, it stays as sharp.
@@ -1198,6 +1234,16 @@ func (s *strip) dragPoses(g *set, box ui.Rect, ox, oy, lift, tilt float32) map[w
 		s.a.flights.dragged(s.d, list)
 	}
 	return poses
+}
+
+// seated is where the flight layer has a window at r of a card, lifted and
+// turned by tilt, for it to show as in the card.
+func (s *strip) seated(card, r ui.Rect, lift, tilt float32) ui.Rect {
+	right, axis := s.right(), card.X
+	if right {
+		axis += card.W
+	}
+	return seated(lifted(card, r, lift, right), axis, s.eye(), tilt, s.sight(), right)
 }
 
 // frostedLook is the look of a window that has no still yet, as its card

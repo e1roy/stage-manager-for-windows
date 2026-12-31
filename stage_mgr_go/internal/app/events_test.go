@@ -143,17 +143,33 @@ func TestExceptionToggled(t *testing.T) {
 	}
 }
 
-func TestExceptionKeyOnlyTakenWithAManagedDisplay(t *testing.T) {
-	a := &App{displays: []*display{{mon: winapi.Monitor{Device: "one"}}}}
-	if !a.wantsExceptionKey() {
-		t.Error("not taken with a managed display")
+// The shortcut for exceptions is the settings' while there is a managed
+// display, and nobody's while it is removed, recorded or the app quits.
+func TestWantedExceptionKey(t *testing.T) {
+	a := &App{settings: settings.Default(), displays: []*display{{mon: winapi.Monitor{Device: "on"}}}}
+	if k := a.wantedExceptionKey(); k != settings.DefaultExceptionKey {
+		t.Fatalf("by default %q", k)
 	}
-	a.settings.Displays = map[string]bool{"one": false}
-	if a.wantsExceptionKey() {
-		t.Error("taken with no managed display")
+	a.settings.ExceptionKey = "Ctrl+Alt+E"
+	if k := a.wantedExceptionKey(); k != "Ctrl+Alt+E" {
+		t.Fatalf("changed, %q", k)
+	}
+	a.recordingKey = true
+	if k := a.wantedExceptionKey(); k != "" {
+		t.Fatalf("recording another, %q", k)
+	}
+	a.recordingKey = false
+	a.settings.ExceptionKey = ""
+	if k := a.wantedExceptionKey(); k != "" {
+		t.Fatalf("removed, %q", k)
+	}
+	a.settings = settings.Default()
+	a.settings.Displays = map[string]bool{"on": false}
+	if k := a.wantedExceptionKey(); k != "" {
+		t.Fatalf("with no managed display, %q", k)
 	}
 	a.settings.Displays, a.quitting = nil, true
-	if a.wantsExceptionKey() {
-		t.Error("still taken after quitting")
+	if k := a.wantedExceptionKey(); k != "" {
+		t.Fatalf("quitting, %q", k)
 	}
 }

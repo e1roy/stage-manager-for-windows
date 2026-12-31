@@ -98,6 +98,9 @@ func (st *still) resting() bool { return st.packed != nil && st.img == nil }
 // media holds the pictures the strips show: stills of windows and icons of
 // apps. It lives on the main thread; captures run on goroutines.
 type media struct {
+	// arrived, if set, runs as stills come that were too late for what
+	// asked for them (prepare).
+	arrived func()
 	stills  map[winapi.HWND]*still
 	pending map[winapi.HWND]bool
 	tried   map[winapi.HWND]time.Time
@@ -142,6 +145,18 @@ func (m *media) apply(s settings.Settings) {
 }
 
 func (m *media) still(h winapi.HWND) *still { return m.stills[h] }
+
+// picture is the sharpest picture there is of a window, or nil.
+func (m *media) picture(h winapi.HWND) *ui.Bitmap {
+	st := m.stills[h]
+	switch {
+	case st == nil:
+		return nil
+	case st.fly != nil:
+		return st.fly
+	}
+	return st.card
+}
 
 // preview takes the stills of the windows of a card the pointer rests on,
 // at the size the windows show: a switch may follow, and a flight is only
@@ -284,7 +299,12 @@ func (m *media) prepare(hs, wake []winapi.HWND, full bool, timeout time.Duration
 		})
 		<-finished
 		if late := drain(); len(late) > 0 {
-			post(func() { m.take(late) })
+			post(func() {
+				m.take(late)
+				if m.arrived != nil {
+					m.arrived()
+				}
+			})
 		}
 	}()
 }
@@ -374,10 +394,12 @@ func (m *media) trim() {
 	}
 }
 
-// forget drops what is kept of windows that are gone.
+// forget drops what is kept of windows that are gone. A minimized window,
+// which cannot be captured, keeps the still it left with: the overview shows
+// it (openOverviewOn).
 func (m *media) forget(alive map[winapi.HWND]bool) {
 	for h, st := range m.stills {
-		if !alive[h] {
+		if !alive[h] && !winapi.IsIconic(h) {
 			m.flyBytes -= st.flyBytes
 			delete(m.stills, h)
 		}

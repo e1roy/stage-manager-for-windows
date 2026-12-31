@@ -100,7 +100,7 @@ type Strings struct {
 	// The settings window.
 	SettingsTitle                               string
 	TabGeneral, TabStrip, TabStage, TabOverview string
-	TabCompanions, TabAbout                     string
+	TabCompanions, TabShortcuts, TabAbout       string
 	// Cards and StripShows head the strip pane's groups: how its cards
 	// look, and what it lists besides them.
 	Cards, StripShows string
@@ -185,9 +185,24 @@ type Strings struct {
 	// CompanionLabel heads the list of companions in the exceptions pane,
 	// from where the user is: the app they are using stays when one of these
 	// opens. CompanionTip says what they do.
+	// CompanionKeyTip goes on from there while there is a shortcut for it.
 	CompanionLabel, CompanionTip string
+	CompanionKeyTip              string // %s: the shortcut
 	CompanionsEmpty              string
+	// StageJoined and StageLeft follow an app's name as the shortcut for
+	// exceptions gives the app to Stage Manager, or takes it from it.
+	StageJoined, StageLeft       string
 	AddCompanion, Browse, Remove string
+	// ExceptionKey names the shortcut for exceptions, which ExceptionKeyDesc
+	// explains. ShortcutNone shows in place of one removed; ShortcutTaken
+	// says another program has it, and ShortcutEveryday that it is one
+	// nearly every app uses. RestoreDefault brings back the default.
+	ExceptionKey, ExceptionKeyDesc                string
+	ShortcutNone, ShortcutTaken, ShortcutEveryday string
+	RestoreDefault                                string
+	// PressShortcut asks for the keys while a shortcut is recorded, and
+	// Cancel ends that.
+	PressShortcut, Cancel string
 	// Programs names executables in the file dialog that adds one.
 	Programs        string
 	CompanionByName string // %s: the executable's name

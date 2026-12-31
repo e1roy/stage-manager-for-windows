@@ -18,7 +18,10 @@ const dwell = 150 * time.Millisecond
 type drag struct {
 	h    winapi.HWND
 	from winapi.Rect // where it was as the move began
-	home *display    // the display it was on then
+	// normal is where it was before it was maximized or snapped, if it was
+	// as the move began: being dragged restores it to that size.
+	normal winapi.Rect
+	home   *display // the display it was on then
 	// at is the display it is over, since since; over the one whose stage
 	// made way for it, and stage what was on that stage.
 	at, over *display
@@ -34,6 +37,34 @@ func (a *App) startDrag(h winapi.HWND) {
 	}
 	home := a.displayByHandle(winapi.MonitorFromRect(winapi.FrameBounds(h)))
 	a.drag = &drag{h: h, from: winapi.WindowRect(h), home: home, at: home}
+	a.drag.normal, _ = winapi.NormalRect(h)
+}
+
+// cardHome is where the window goes back to from the card a drag that ended
+// with it at r made of it, and whether it was dragged there at all: one that
+// was resized was not. A maximized or snapped window changes size as well as
+// it is dragged, back to what it was before, and goes back to where it was
+// then, a normal window as after any drag. One that Windows snapped or
+// maximized as it was let go at the display's edge, snapped, was dropped
+// there for that.
+func (g *drag) cardHome(r winapi.Rect, snapped bool) (winapi.Rect, bool) {
+	switch {
+	case r.W() == g.from.W() && r.H() == g.from.H():
+		return g.from, true
+	case snapped || resized(g.from, r):
+		return winapi.Rect{}, false
+	case g.normal.Empty():
+		return g.from, true
+	}
+	return g.normal, true
+}
+
+// resized reports whether a window that went from one rectangle to another
+// of another size was resized by its border: the sides across from the ones
+// held stay where they were. One restored by a drag comes under the pointer,
+// off on every side.
+func resized(from, to winapi.Rect) bool {
+	return (from.Left == to.Left || from.Right == to.Right) && (from.Top == to.Top || from.Bottom == to.Bottom)
 }
 
 // dragOver makes way for a window dragged onto another display, as macOS
@@ -123,8 +154,8 @@ func (a *App) windowMoved(h winapi.HWND) {
 			return
 		case d == g.home && slices.Contains(a.heading(d), w.App):
 			// A resize that ends over the strip is no drag into it.
-			if r := winapi.WindowRect(h); r.W() == g.from.W() && r.H() == g.from.H() {
-				a.sendToStrip(d, w, g.from)
+			if home, ok := g.cardHome(winapi.WindowRect(h), winapi.IsZoomed(h) || winapi.IsArranged(h)); ok {
+				a.sendToStrip(d, w, home)
 				return
 			}
 		}
@@ -191,16 +222,16 @@ func (a *App) stripUnder(p winapi.Point) *display {
 
 // sendToStrip takes the app of a window dragged into a display's strip off
 // the stage, into a card of its own; the others stay. The window goes back
-// to where the drag began, for when its app returns.
-func (a *App) sendToStrip(d *display, w catalog.Window, from winapi.Rect) {
+// to home, where the drag began (drag.cardHome), for when its app returns.
+func (a *App) sendToStrip(d *display, w catalog.Window, home winapi.Rect) {
 	debugf("%q dragged into the strip", w.Title)
 	next := slices.DeleteFunc(a.heading(d), func(app string) bool { return app == w.App })
 	r := &switchRequest{d: d, next: next, activate: true}
 	if a.settings.HideInactive {
-		r.homes = map[winapi.HWND]winapi.Rect{w.HWND: from}
+		r.homes = map[winapi.HWND]winapi.Rect{w.HWND: home}
 	} else {
 		// Nothing is parked: the window goes back at once.
-		winapi.Move(w.HWND, from.Left, from.Top)
+		winapi.Move(w.HWND, home.Left, home.Top)
 	}
 	a.start(r)
 }
