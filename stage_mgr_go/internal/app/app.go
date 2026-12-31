@@ -228,6 +228,8 @@ type App struct {
 	// unhookWinTab gives Win+Tab back to Task View, while the overview
 	// has it (events.go).
 	unhookWinTab func()
+	// exceptionKey is whether exceptionShortcut is registered (events.go).
+	exceptionKey bool
 
 	// drag is the window the user is moving, if any.
 	drag *drag

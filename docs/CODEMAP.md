@@ -134,6 +134,8 @@ stage_mgr_go/
 
 `requestOverview` → `openOverview`：`newOverview` 造窗口，把本显示器窗口计入 `tiles`、停放后飞行铺开；`close` 选中的窗口切到舞台，其余回卡片；`closeWindow` 悬停关闭。Win+Tab 由 `winapi/keyboard.go` 的低级键盘钩子截获（回调会被自己注入的掩码键重入，状态只用原子变量，不能加锁），`post` 回主线程后对每台显示器各开一个概览，任意一处关闭全部关闭。
 
+Ctrl+Shift+D 由 `events.go: syncExceptionKey` 用 `mygo.GlobalShortcut` 注册（有受管理的显示器时才占用，回调已在主线程）→ `toggleException` → `exceptionToggled` 算出新设置 → `applySettings`；移出例外时前台没有变化、不会有事件，所以再调一次 `onForeground` 让它上舞台。切换、概览、最小化途中忽略。
+
 ### 舞台窗口列表与取色
 
 `strip.stageWindows` 取舞台上的窗口（按应用上舞台的顺序、每个应用的窗口按首次出现，`StageList` 关掉时为空）→ `layoutLineup` 算每个小框和它的缩略图区域 → `lineupView` 画小框，`placeThumbs` 每帧按 `thumbAt` 摆放 DWM 缩略图（DWM 画在侧边栏窗口之上）→ 指针下的小框按 `lineupLift` 放大，缩略图同步放大。缩略图位置或大小变了 250ms 后、之后每 3s，`sampleTints` 用 `winapi.CaptureScreen` 复制屏幕上那块画面，`tint.go` 选主色（排除黑/白/灰），`tintFade` 渐变到新底色。点击发出 `actFront`（`bringForward`），悬停关闭按钮发出 `actClose`，右键发出 `actUnstage`（把应用收进侧边栏）。

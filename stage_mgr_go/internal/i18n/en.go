@@ -115,7 +115,7 @@ var en = Strings{
 	KeepTogetherLabel: "Keep this app's windows together",
 
 	CompanionLabel: "Apps left alone",
-	CompanionTip:   "Windows of the apps in this list stay on the desktop: they get no card and never go to the sidebar, and opening one leaves the current app where it is. Good for games, and for tools used for a moment, like TortoiseSVN's commit dialog.",
+	CompanionTip:   "Windows of the apps in this list stay on the desktop: they get no card and never go to the sidebar, and opening one leaves the current app where it is. Good for games, and for tools used for a moment, like TortoiseSVN's commit dialog. Ctrl+Shift+D adds the app in front to the list, or takes it out.",
 	Programs:       "Programs",
 
 	AppName:       "Stage Manager",

@@ -33,7 +33,7 @@ func (a *App) hookEvents() {
 
 // syncHooks installs or releases the keyboard and mouse hooks that take
 // shortcuts and clicks from Windows (Win+D/Win+M, the minimize button,
-// Win+Tab), each as the settings, the displays and quitting ask. Whether a
+// Win+Tab) and the shortcut for exceptions, each as the settings, the displays and quitting ask. Whether a
 // hook is wanted depends on all three, so it runs after any of them
 // changes: from syncDisplays, which applySettings and every change of the
 // displays go through, and from shutdown. It is the only caller of the
@@ -42,6 +42,7 @@ func (a *App) syncHooks() {
 	a.syncWinDesktop()
 	a.syncMinButton()
 	a.syncWinTab()
+	a.syncExceptionKey()
 }
 
 // Give the native shortcuts back whenever stages are not being hidden or
@@ -488,6 +489,81 @@ func (a *App) winTab() {
 		return
 	}
 	a.openOverviews(a.displays, time.Now())
+}
+
+// exceptionShortcut makes the app in front an exception, or no longer one.
+const exceptionShortcut = "Ctrl+Shift+D"
+
+// wantsExceptionKey reports whether exceptionShortcut is taken: with no
+// managed display there is nothing to leave an app out of, and the apps
+// that use the same keys have them back.
+func (a *App) wantsExceptionKey() bool {
+	return !a.quitting && slices.ContainsFunc(a.displays, a.managed)
+}
+
+func (a *App) syncExceptionKey() {
+	want := a.wantsExceptionKey()
+	if want == a.exceptionKey {
+		return
+	}
+	if !want {
+		mygo.GlobalShortcut.Unregister(exceptionShortcut)
+		a.exceptionKey = false
+		return
+	}
+	// Windows refuses it while another program has registered the same keys.
+	if err := mygo.GlobalShortcut.Register(exceptionShortcut, a.toggleException); err != nil {
+		log.Println("stagebar: taking "+exceptionShortcut+":", err)
+		return
+	}
+	a.exceptionKey = true
+}
+
+// toggleException makes the app of the window in front an exception, which
+// stays on the desktop as the stages change, or takes it back, which puts
+// it on the stage. The desktop, the taskbar and Stage Manager's own windows
+// are never listed, so they are left alone.
+func (a *App) toggleException() {
+	// Mid-switch, in an overview or during a minimize the windows are on
+	// their way somewhere, and the foreground may not be the user's choice.
+	if !a.ready || a.quitting || a.busy() || len(a.minimizing) > 0 {
+		debugf("exception shortcut ignored: ready=%v hold=%v", a.ready, a.hold)
+		return
+	}
+	h := catalog.RootOwner(winapi.Foreground())
+	a.listWindows()
+	s, on, ok := a.exceptionToggled(h)
+	if !ok {
+		debugf("exception shortcut: %x is no app's window", h)
+		return
+	}
+	debugf("exception shortcut: %x is an exception now: %v", h, on)
+	a.applySettings(s)
+	if sw := a.settingsUI; sw != nil {
+		sw.win.Update(sw.load)
+	}
+	if !on {
+		// No event tells of the foreground, as it did not change: follow it
+		// here, or the app would be in front without being on the stage.
+		a.onForeground(h)
+	}
+}
+
+// exceptionToggled is the settings with the app of window h, as last
+// listed, made an exception or no longer one, and which of the two (on).
+// It is not ok for a window that is not listed, or whose program Windows
+// does not tell.
+func (a *App) exceptionToggled(h winapi.HWND) (s settings.Settings, on, ok bool) {
+	w, free := a.freed(h)
+	if !free {
+		if w, ok = a.listed(h); !ok {
+			return s, false, false
+		}
+	}
+	if w.Exe == "" {
+		return s, false, false
+	}
+	return a.settings.WithCompanion(w.Exe, !free), !free, true
 }
 
 func (a *App) onWinEvent(event uint32, h winapi.HWND) {

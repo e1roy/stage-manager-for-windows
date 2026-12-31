@@ -116,7 +116,7 @@ var zhHant = Strings{
 	KeepTogetherLabel: "合併此應用程式的視窗",
 
 	CompanionLabel: "不受管理的應用程式",
-	CompanionTip:   "清單中的應用程式，視窗一直留在桌面上：沒有卡片，也不會收進側邊欄；開啟時不會收起目前的應用程式。適合遊戲，以及 TortoiseSVN 提交視窗這類用一下就關的工具。",
+	CompanionTip:   "清單中的應用程式，視窗一直留在桌面上：沒有卡片，也不會收進側邊欄；開啟時不會收起目前的應用程式。適合遊戲，以及 TortoiseSVN 提交視窗這類用一下就關的工具。按 Ctrl+Shift+D 可將目前視窗的應用程式加入或移出清單。",
 	Programs:       "程式",
 
 	AppName:       "幕前調度",

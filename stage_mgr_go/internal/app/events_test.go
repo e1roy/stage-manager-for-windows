@@ -1,10 +1,12 @@
 package app
 
 import (
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/e1roy/stage_manager_for_windows/internal/catalog"
+	"github.com/e1roy/stage_manager_for_windows/internal/settings"
 	"github.com/e1roy/stage_manager_for_windows/internal/stage"
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
 )
@@ -110,5 +112,48 @@ func TestDesktopShortcutsOnlyTakenWhenStagesCanBeHidden(t *testing.T) {
 	a.quitting = true
 	if a.wantsWinDesktop() {
 		t.Fatal("native shortcuts must work after shutdown")
+	}
+}
+
+// The shortcut for exceptions adds the app in front, takes out one that is
+// listed, by name or by path, and leaves other windows alone.
+func TestExceptionToggled(t *testing.T) {
+	a := &App{settings: settings.Default()}
+	a.settings.Companions = []string{"game", `d:\tools\paint.exe`}
+	a.sortOut([]catalog.Window{{HWND: 1, Exe: `C:\Games\Game.exe`}, {HWND: 2, Exe: `C:\Apps\Notes.exe`}, {HWND: 3}, {HWND: 4, Exe: `D:\Tools\Paint.exe`}})
+	for _, c := range []struct {
+		name   string
+		h      winapi.HWND
+		on, ok bool
+		want   []string
+	}{
+		{"managed", 2, true, true, []string{"game", `d:\tools\paint.exe`, "notes"}},
+		{"listed by name", 1, false, true, []string{`d:\tools\paint.exe`}},
+		{"listed by path", 4, false, true, []string{"game"}},
+		{"program unknown", 3, false, false, nil},
+		{"not a listed window", 9, false, false, nil},
+	} {
+		s, on, ok := a.exceptionToggled(c.h)
+		if on != c.on || ok != c.ok || !slices.Equal(s.Companions, c.want) {
+			t.Errorf("%s: %q on=%v ok=%v, want %q on=%v ok=%v", c.name, s.Companions, on, ok, c.want, c.on, c.ok)
+		}
+	}
+	if len(a.settings.Companions) != 2 {
+		t.Errorf("the settings in use changed: %q", a.settings.Companions)
+	}
+}
+
+func TestExceptionKeyOnlyTakenWithAManagedDisplay(t *testing.T) {
+	a := &App{displays: []*display{{mon: winapi.Monitor{Device: "one"}}}}
+	if !a.wantsExceptionKey() {
+		t.Error("not taken with a managed display")
+	}
+	a.settings.Displays = map[string]bool{"one": false}
+	if a.wantsExceptionKey() {
+		t.Error("taken with no managed display")
+	}
+	a.settings.Displays, a.quitting = nil, true
+	if a.wantsExceptionKey() {
+		t.Error("still taken after quitting")
 	}
 }
