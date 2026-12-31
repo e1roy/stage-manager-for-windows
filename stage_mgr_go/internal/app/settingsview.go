@@ -1103,7 +1103,6 @@ func (sw *settingsWindow) stagePane(f form, tr *i18n.Strings) {
 			times := func(v float64) string { return fmt.Sprintf("%.1f×", v) }
 			f.slider(&sw.s.FlightSpeed, settings.MinFlightSpeed, settings.MaxFlightSpeed, 0, def.FlightSpeed, times, sw.apply)
 		})
-		f.row(tr.ArcFlights, tr.ArcFlightsDesc, func() { f.toggle(&sw.s.ArcFlights, tr.ArcFlights) })
 		f.row(tr.Quality, tr.QualityDesc, func() {
 			segmented(quality, func(q int) {
 				sw.s.Quality = qualities[q]

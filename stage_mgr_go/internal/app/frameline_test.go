@@ -66,3 +66,33 @@ func TestFrameLine(t *testing.T) {
 		t.Error("the line does not fade in between a card and the window")
 	}
 }
+
+// TestLandedStillInPlace: over its real window, a still shows every pixel
+// where the window has it. The still is what is within the line around the
+// window; drawn any larger or smaller, the window seems to shrink or grow a
+// little as it lands.
+func TestLandedStillInPlace(t *testing.T) {
+	const w, h, line = 400, 300, 2
+	img := image.NewRGBA(image.Rect(0, 0, w-2*line, h-2*line))
+	for y := range img.Rect.Dy() {
+		for x := range img.Rect.Dx() {
+			img.SetRGBA(x, y, color.RGBA{uint8(x % 2 * 255), uint8(y % 2 * 255), uint8(x / 2), 255})
+		}
+	}
+	at := pose{x: 100, y: 80, w: w, h: h}
+	sh := windowShade(true)
+	l := &layer{rect: winapi.Rect{Right: 700, Bottom: 500}, scale: 1}
+	l.list = []flight{{still: ui.NewBitmap(img), from: at, to: at, shade: sh, toShade: sh, border: line, fromOp: 1, toOp: 1}}
+	tt := ui.NewTester(l.view, 700, 500)
+	l.trip = &trip{phase: tripLanded, span: time.Hour, start: tt.Now(), land: func() {}}
+	l.v.redraw()
+	tt.Frame()
+	got := tt.Image()
+	for y := 10; y < img.Rect.Dy()-10; y++ {
+		for x := range img.Rect.Dx() {
+			if a, b := got.RGBAAt(100+line+x, 80+line+y), img.RGBAAt(x, y); a != b {
+				t.Fatalf("pixel %d,%d of the still shows as %v, want %v", x, y, a, b)
+			}
+		}
+	}
+}

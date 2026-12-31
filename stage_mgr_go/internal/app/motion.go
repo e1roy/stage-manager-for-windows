@@ -70,11 +70,12 @@ const glideRate = 7.5
 // that feels like the click was late.
 const glideLaunch = 0.6
 
-// arcAcross and arcDown take the place of glideLaunch for a window that
-// flies in an arc (settings.ArcFlights): sent off faster across than up or
-// down, it bends into its place. Both stay below 1, past which a spring
-// swings over where it goes.
-const arcAcross, arcDown = 0.9, 0.2
+// arcBend is how far the arc windows fly in is off the straight way. On
+// macOS the middle of a window is 1.88s - 0.88s² of the way across from its
+// card to the stage once it grew s of the way from the one size to the
+// other: 0.88s(1 - s) ahead of the straight way. Measured from a recording
+// (docs/mac 台前调度动画曲线分析.md).
+const arcBend = 0.88
 
 // glide is how far a critically damped spring is through its move at one
 // moment. Everything about the windows of a trip moves on the same spring,
@@ -134,12 +135,43 @@ func launch(from, to pose, span time.Duration) pose {
 	}
 }
 
-// arched is vel, the speed of a window launched, turned to send it off in an
-// arc instead of straight.
-func arched(vel pose) pose {
-	vel.x *= arcAcross / glideLaunch
-	vel.y *= arcDown / glideLaunch
-	return vel
+// arc is the bent way of a window between its card and the stage. It is the
+// same way in both directions, told by how large the window is and not by
+// the time: one that comes in crosses first and grows after, one that goes
+// out shrinks first and crosses after.
+type arc struct {
+	on          bool    // unset for a window that fades where it is
+	card, stage float64 // where across the screen the middle of the window is at each end
+	// from and to are how far it grew, 0 in the card and 1 on the stage,
+	// where the move begins and ends, and vel how fast it grew at from, a
+	// second.
+	from, to, vel float64
+}
+
+// off is how far across the arc is from the straight way with the window
+// grown s of the way, and how fast that changes as it grows at v.
+func (a *arc) off(s, v float64) (x, vel float64) {
+	if !a.on {
+		return 0, 0
+	}
+	k := arcBend * (a.stage - a.card)
+	return k * s * (1 - s), k * (1 - 2*s) * v
+}
+
+// grown is how far the window grew as far as g is, and how fast it does.
+func (a *arc) grown(g glide) (s, vel float64) {
+	return a.to + (a.from-a.to)*g.left + a.vel*g.carry, (a.from-a.to)*g.dLeft + a.vel*g.dCarry
+}
+
+// bend is what the arc adds, as far as g is, to where a window on the
+// straight way shows, and to its speed. What the window is off the arc where
+// the move begins, one turned in the air for another card say, is part of
+// the straight move, whose spring takes it to nothing: it neither jumps nor
+// changes its speed at once.
+func (a *arc) bend(g glide) (x, vel float64) {
+	x0, v0 := a.off(a.from, a.vel)
+	x, vel = a.off(a.grown(g))
+	return x - x0*g.left - v0*g.carry, vel - x0*g.dLeft - v0*g.dCarry
 }
 
 // pose is where a window shows that set off from from, going at vel (a

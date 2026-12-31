@@ -100,8 +100,6 @@ var zhHant = Strings{
 	MediumDesc:       "飛出舞台也使用原尺寸截圖，最多約 384 MB。",
 	High:             "高",
 	HighDesc:         "最多約 1 GB，更多應用程式切回時依然清晰。",
-	ArcFlights:       "弧線飛行",
-	ArcFlightsDesc:   "視窗在側邊欄和舞台之間沿一條略彎的路線飛行，而不是直線。",
 	LightFlights:     "高解析度螢幕上減輕動畫負擔",
 	LightFlightsDesc: "視窗飛行時以 100% 縮放的清晰度繪製，200% 的螢幕每格只需畫四分之一的像素，動畫更流暢。飛行中略有模糊，落地後立即恢復清晰。",
 	FlightSpeed:      "展開與收起速度",

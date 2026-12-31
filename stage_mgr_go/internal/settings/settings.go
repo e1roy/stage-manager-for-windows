@@ -173,10 +173,6 @@ type Settings struct {
 	// little on the way; the window is sharp once it lands. It is on
 	// unless turned off, settings from before it included.
 	LightFlights bool `json:"lightFlights"`
-	// ArcFlights has windows fly between the cards and the stage in a
-	// slight arc rather than straight. Off by default: windows are large,
-	// and a bent way may look unsteady.
-	ArcFlights bool `json:"arcFlights"`
 	// CheckUpdates asks GitHub now and then for a newer release, which a
 	// red dot on the tray icon and on the about pane tells. It is on
 	// unless turned off, settings from before it included.

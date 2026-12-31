@@ -161,11 +161,21 @@ func (s *Service) Unpark(hs ...winapi.HWND) { s.UnparkUnder(0, hs...) }
 // windows it stays over do not come home on top of it. Raised apart, the
 // two would race: the raise asked for first may land after the other.
 func (s *Service) UnparkUnder(front winapi.HWND, hs ...winapi.HWND) {
+	s.UnparkThen(front, nil, hs...)
+}
+
+// UnparkThen is UnparkUnder that runs sent, if it is not nil, as soon as the
+// windows were sent off, for what has to change along with them: before the
+// journal is written, which waits for the disk.
+func (s *Service) UnparkThen(front winapi.HWND, sent func(), hs ...winapi.HWND) {
 	var home []winapi.HWND
 	for _, h := range hs {
 		if s.unpark(h) {
 			home = append(home, h)
 		}
+	}
+	if sent != nil {
+		sent()
 	}
 	if len(home) == 0 {
 		return

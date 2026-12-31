@@ -17,7 +17,7 @@ import (
 // card peek out toward the stage.
 const (
 	stripPadLeft    = 18
-	stripPadRight   = 22
+	stripPadRight   = 12 // a turned card shows narrower than its place, which adds to this; a flat one still has room to grow under the pointer and shake
 	stripMargin     = 28
 	minCardScale    = 0.46
 	tiltStep        = 4 // degrees a resting card turns for each step of the tilt setting: the default 6 turns it 24°
@@ -270,7 +270,17 @@ func markRect(stack []ui.Rect) (ui.Rect, float32) {
 // card and in flight alike: a flight lands in its card's still, and any
 // difference shows as the corners jumping. Windows 11 rounds a window's
 // corners by 8 pixels; a small still is rounded less, as a small card.
-func stillRadius(h float32) float32 { return max(min(h*0.045, 8), 3) }
+// Windows 10 leaves them square, and so are its stills.
+func stillRadius(h float32) float32 {
+	if !roundWindows {
+		return 0
+	}
+	return max(min(h*0.045, windowRadius), 3)
+}
+
+// windowRadius is how far Windows 11 rounds the corners of a window, in
+// DIPs.
+const windowRadius = 8
 
 // badgeRect places the badge that marks the card of the stage: a small
 // circle over the inner bottom corner of the frame markRect puts round the

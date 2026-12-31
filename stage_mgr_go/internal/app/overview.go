@@ -150,7 +150,8 @@ type ovTile struct {
 	originOp float32
 	originSh shade
 	parks    bool
-	slot     pose // where it shows spread out
+	border   float64 // how thick the line around its real window is, in pixels
+	slot     pose    // where it shows spread out
 	// The move it is on.
 	from, to     pose
 	vel          pose // how fast it went at from, a second
@@ -435,7 +436,7 @@ func (o *overview) begin(ws []catalog.Window) {
 	items := make([]overviewItem, len(ws))
 	o.tiles = make([]ovTile, len(ws))
 	for i, w := range ws {
-		t := ovTile{w: w, ov: o, name: a.cat.Name(w), icon: a.media.cachedIcon(w), originOp: 1}
+		t := ovTile{w: w, ov: o, name: a.cat.Name(w), icon: a.media.cachedIcon(w), originOp: 1, border: float64(winapi.FrameBorder(w.HWND))}
 		if st := a.media.still(w.HWND); st != nil {
 			t.still = st.fly
 			if t.still == nil {
@@ -444,7 +445,8 @@ func (o *overview) begin(ws []catalog.Window) {
 		}
 		if !a.hidden(w) {
 			t.origin, t.parks = poseOf(w.Frame), true
-			t.originSh = ownShade(castsShadow(w.HWND), w.HWND == fg && winapi.HasActiveFrame(w.HWND))
+			app := appShadow(w)
+			t.originSh = ownShade(castsShadow(w.HWND), app, w.HWND == fg && looksActive(w.HWND, fg, app), squareness(w.HWND))
 		} else if p, ok := cards[w.HWND]; ok {
 			t.origin, t.originSh = p, cardShade(float32(p.h/o.scale))
 		} else {
@@ -629,7 +631,7 @@ func (o *overview) close(pick *ovTile) {
 		}
 		t.toOp = 1
 		if t.home {
-			t.to, t.toSh = poseOf(a.home(t.w)), ownShade(castsShadow(t.w.HWND), t.w.HWND == o.focus)
+			t.to, t.toSh = poseOf(a.home(t.w)), ownShade(castsShadow(t.w.HWND), appShadow(t.w), t.w.HWND == o.focus, squareness(t.w.HWND))
 			continue
 		}
 		p, ok := cards[t.w.HWND]
@@ -709,6 +711,8 @@ func (o *overview) land() {
 	}
 	d.inOverview = false
 	a.redraw()
+	// Its tiles drop their shadows as the real ones show (drawTile).
+	o.v.redraw()
 	a.livenLater(came)
 	gen := o.gen
 	after(landingDelay, func() {
@@ -913,15 +917,22 @@ func (o *overview) drawTile(t *ovTile, g glide, spread float32, live bool) {
 	if at.tilt < 0 {
 		originX = 1
 	}
-	radius := tileRadius(h)
+	radius := tileRadius(h) * (1 - sh.square)
 	iconSize := min(max(h*0.2, 26), 48)
-	turned := style.Of(sh.shadow(), style.Origin(originX, 0.5), style.RotateY(at.tilt), style.Perspective(cardPerspective), style.Opacity(op))
+	edge := sh.line * float32(t.border/o.scale)
+	// Over its real window, or the card it is in, it leaves the shadow and
+	// the line around it to them: both at once show as the shadow jumping.
+	over := !o.phase.opened() || o.phase == ovLanded
+	if over {
+		sh = shade{}
+	}
+	turned := style.Of(style.Origin(originX, 0.5), style.RotateY(at.tilt), style.Perspective(cardPerspective), style.Opacity(op))
 	ui.Box().Style(pos(x, y, w, h), style.Scale(lift)).Children(func() {
 		if t.still != nil {
-			ui.Image(t.still).Fit(ui.FillBox).Style(pos(0, 0, w, h), style.Radius(radius), turned)
+			drawStill(t.still, ui.Rect{W: w, H: h}, radius, sh, edge, !over, turned)
 		} else {
 			// No still: a frosted pane with the app's icon, as its card shows it.
-			ui.Column().Style(pos(0, 0, w, h), style.Radius(radius), frostedLook, style.Align(style.Center), style.Justify(style.Center), turned).Children(func() {
+			ui.Column().Style(pos(0, 0, w, h), style.Radius(radius), frostedLook, sh.shadow(), style.Align(style.Center), style.Justify(style.Center), turned).Children(func() {
 				if t.icon != nil {
 					sz := min(h*0.32, 72)
 					ui.Image(t.icon).Style(style.Width(sz), style.Height(sz), style.Opacity(0.9))
@@ -956,7 +967,12 @@ func (o *overview) drawTile(t *ovTile, g glide, spread float32, live bool) {
 // tileRadius rounds the corners of a window h DIPs tall spread out in the
 // overview, as Windows rounds a window's; its close button keeps within
 // them.
-func tileRadius(h float32) float32 { return max(min(h*0.03, 10), 3) }
+func tileRadius(h float32) float32 {
+	if !roundWindows {
+		return 0
+	}
+	return max(min(h*0.03, windowRadius), 3)
+}
 
 // closeButton draws the button in the top right corner of tile t, at x, y
 // and w by h DIPs and grown lift times about its middle, that closes its
