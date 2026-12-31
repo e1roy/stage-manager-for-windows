@@ -356,7 +356,7 @@ func (s *strip) approach(cur winapi.Point) {
 }
 
 // setShown slides the strip in or out. A floating one stays hidden while its
-// display's app is full screen or an exception (autohide.go).
+// display's app is full screen or an exception over it (autohide.go).
 func (s *strip) setShown(v bool) {
 	if v && s.d.autoHidden {
 		return
@@ -486,6 +486,16 @@ func (s *strip) cardBand() winapi.Rect {
 	b := s.toPixels(ui.Rect{Y: top, H: bottom - top})
 	b.Left, b.Right = s.rect.Left, s.rect.Right
 	return b
+}
+
+// under reports whether a window with this frame is over the cards, or over
+// the strip at all while it has none.
+func (s *strip) under(frame winapi.Rect) bool {
+	band := s.cardBand()
+	if band.Empty() {
+		band = s.rect
+	}
+	return frame.Intersects(band)
 }
 
 // cardColumn is the column of the screen the cards of the display's strip

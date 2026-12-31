@@ -84,7 +84,7 @@ var en = Strings{
 	HideInactive:        "Hide windows off the stage",
 	HideInactiveDesc:    "Only the current app stays on the desktop; other apps go to the sidebar. When off, the sidebar just lists them.",
 	AutoHideSidebar:     "Hide the sidebar for full-screen apps and exceptions",
-	AutoHideSidebarDesc: "A floating sidebar hides on the display of a full-screen game or video, or of an app in the Exceptions tab, so it cannot cover the app or take its clicks. It comes back when that app is no longer in front.",
+	AutoHideSidebarDesc: "A floating sidebar hides on the display of a full-screen game or video, or when a window of an app in the Exceptions tab is over it, so it cannot cover the app or take its clicks. It comes back when that window moves away or is no longer in front.",
 	ClickDesktop:        "Click the desktop to clear the stage",
 	ClickDesktopDesc:    "Clicking the wallpaper sends the apps on the stage to the sidebar.",
 

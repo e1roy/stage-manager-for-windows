@@ -127,8 +127,9 @@ type display struct {
 	sets    []*set // the strip's cards, top first
 	onStage []*group
 	covered bool // a window on the stage covers the cards (floating mode)
-	// autoHidden is whether the foreground is a full-screen or excluded app
-	// on this display, which hides its strip (autohide.go).
+	// autoHidden is whether the foreground is a full-screen app on this
+	// display or an exception over its cards, which hides its strip
+	// (autohide.go).
 	autoHidden bool
 	// refill is set when the apps on the stage closed and left it empty,
 	// for the apps there before them to come back.

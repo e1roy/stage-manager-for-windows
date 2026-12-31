@@ -7,8 +7,8 @@ import (
 )
 
 // updateAutoHide keeps the floating strip out of the way on the display the
-// foreground window is on, when that window is an exception or a full-screen
-// app, and lets the strips come out again otherwise.
+// foreground window is on, when that window is an exception over its cards or
+// a full-screen app, and lets the strips come out again otherwise.
 func (a *App) updateAutoHide() {
 	if a.anyOverview() {
 		// The overview is in front only for the moment: what it was opened
@@ -35,11 +35,17 @@ func (a *App) updateAutoHide() {
 	}
 }
 
-// hidesSidebar reports whether a window is an exception's or a full-screen
-// app's. Apps that only keep their windows together do not count: File
-// Explorer is one, and is in front all day.
+// hidesSidebar reports whether a window is an exception's over the cards of
+// its display's strip, or a full-screen app's. An exception beside the cards
+// is in nobody's way, and hiding them for it would leave no way to the strip
+// for as long as the user is in it. Apps that only keep their windows
+// together do not count: File Explorer is one, and is in front all day.
 func (a *App) hidesSidebar(h winapi.HWND) bool {
-	return !catalog.IsShell(h) && a.exempt(h) || fullScreen(h)
+	if fullScreen(h) {
+		return true
+	}
+	d := a.displayByHandle(winapi.MonitorFromWindow(h))
+	return d != nil && d.strip != nil && d.strip.under(winapi.FrameBounds(h)) && !catalog.IsShell(h) && a.exempt(h)
 }
 
 // fullScreen reports whether a window is a full-screen app's: it fills its
