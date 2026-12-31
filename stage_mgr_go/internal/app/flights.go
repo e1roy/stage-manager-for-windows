@@ -969,10 +969,12 @@ func (f *flights) run(d *display, departing, arriving []catalog.Window, from map
 		if t.landing || !t.phase.leadsTo(tripLanded) {
 			return
 		}
-		var at []winapi.Rect
+		var at []winapi.Ring
 		for i := range list {
-			if list[i].lands {
-				at = append(at, rectOf(list[i].to))
+			// The line around the window stays in the veil, as the flight
+			// leaves it to the real one to show.
+			if fl := &list[i]; fl.lands {
+				at = append(at, ringOf(fl.to, fl.border, fl.casts, fl.square, l.scale))
 			}
 		}
 		if !t.veiled || len(at) == 0 {
@@ -980,7 +982,11 @@ func (f *flights) run(d *display, departing, arriving []catalog.Window, from map
 			return
 		}
 		t.landing = true
-		takeVeil(l.rect, at, l.scale, veilIn, func(v *veil) {
+		var cards winapi.Rect
+		if d.strip != nil && d.strip.visible {
+			cards = d.cardColumn()
+		}
+		takeVeil(l.rect, at, cards, l.scale, veilIn, func(v *veil) {
 			if l.trip != t || t.phase != tripArrived {
 				return
 			}
@@ -997,10 +1003,10 @@ func (f *flights) run(d *display, departing, arriving []catalog.Window, from map
 	// would show what is no longer there.
 	t.veiled = below == 0 && hole == 0
 	l.list, l.trip, l.veil = list, t, nil
-	var leaves []winapi.Rect
+	var leaves []winapi.Ring
 	for i := range list {
-		if list[i].holdsShadow {
-			leaves = append(leaves, rectOf(list[i].from))
+		if fl := &list[i]; fl.holdsShadow {
+			leaves = append(leaves, leavingRing(fl.from, fl.shade.square, l.scale))
 		}
 	}
 	switch {

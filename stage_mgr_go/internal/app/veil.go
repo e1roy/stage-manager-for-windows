@@ -1,8 +1,11 @@
 package app
 
 import (
+	"image"
+	"math"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/e1roy/stage_manager_for_windows/internal/catalog"
@@ -35,6 +38,9 @@ const (
 	// veilReach is how far around a window it goes, in DIPs: past there its
 	// shadow is too faint to see come and go.
 	veilReach = 100
+	// veilSoft is how far, in DIPs, a veil fades in beside the cards it leaves
+	// out, whose column would show as an edge in it otherwise.
+	veilSoft = 8
 	// veilMost is the most pixels it may have: past that, taking and showing
 	// it would cost the animation frames.
 	veilMost = 14_000_000
@@ -89,9 +95,67 @@ func veilBands(area winapi.Rect, rects []winapi.Rect, scale float64) []winapi.Re
 	return out
 }
 
-// takeVeil takes a veil around windows at rects off the screen, and hands it
-// to fn on the main thread, nil if it cannot be had.
-func takeVeil(area winapi.Rect, rects []winapi.Rect, scale float64, span time.Duration, fn func(*veil)) {
+// punch clears what of img, a picture of the screen at band, is within the
+// windows of around or over the cards at cards, and reports whether anything
+// is left to show.
+//
+// A veil is for the shadows around windows. Of the windows themselves it
+// would leave a frame standing where one took off from, as the flight shrinks
+// away from over it; and over the cards it would hold them still as they
+// make room.
+func punch(img *image.RGBA, band winapi.Rect, around []winapi.Ring, cards winapi.Rect, scale float64) bool {
+	// row is the pixels of img from x0 to x1 on the screen, at height y.
+	row := func(y, x0, x1 int32) []uint8 {
+		x0, x1 = max(x0, band.Left), min(x1, band.Right)
+		if x0 >= x1 {
+			return nil
+		}
+		o := int(y-band.Top) * img.Stride
+		return img.Pix[o+int(x0-band.Left)*4 : o+int(x1-band.Left)*4]
+	}
+	for _, r := range around {
+		in, radius := r.Inner, float64(r.Radius)
+		// Half a pixel more, for those the rounded corners only cover in part.
+		reach := radius + 0.5
+		for y := max(in.Top, band.Top); y < min(in.Bottom, band.Bottom); y++ {
+			mid := float64(y) + 0.5
+			dx := int32(0)
+			if dy := max(float64(in.Top)+radius-mid, mid-float64(in.Bottom)+radius); dy > 0 {
+				dx = max(int32(math.Ceil(radius-math.Sqrt(max(reach*reach-dy*dy, 0))-0.5)), 0)
+			}
+			clear(row(y, in.Left+dx, in.Right-dx))
+		}
+	}
+	if !cards.Empty() {
+		soft := int32(math.Round(veilSoft * scale))
+		for y := max(cards.Top, band.Top); y < min(cards.Bottom, band.Bottom); y++ {
+			clear(row(y, cards.Left, cards.Right))
+			for i := range soft {
+				for _, x := range [2]int32{cards.Left - 1 - i, cards.Right + i} {
+					px := row(y, x, x+1)
+					for c := range px {
+						px[c] = uint8(int32(px[c]) * (i + 1) / (soft + 1))
+					}
+				}
+			}
+		}
+	}
+	for i := 3; i < len(img.Pix); i += 4 {
+		if img.Pix[i] != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// takeVeil takes a veil around the windows of around off the screen, clear of
+// the cards at cards, and hands it to fn on the main thread, nil if it cannot
+// be had.
+func takeVeil(area winapi.Rect, around []winapi.Ring, cards winapi.Rect, scale float64, span time.Duration, fn func(*veil)) {
+	rects := make([]winapi.Rect, len(around))
+	for i, r := range around {
+		rects[i] = r.Inner
+	}
 	bands := veilBands(area, rects, scale)
 	px := 0
 	for _, b := range bands {
@@ -105,21 +169,26 @@ func takeVeil(area winapi.Rect, rects []winapi.Rect, scale float64, span time.Du
 	v := &veil{span: span, bands: make([]veilBand, len(bands))}
 	go func() {
 		var wg sync.WaitGroup
+		var failed atomic.Bool
 		for i, b := range bands {
 			wg.Go(func() {
-				if img := winapi.CaptureScreen(b); img != nil {
+				img := winapi.CaptureScreen(b)
+				if img == nil {
+					failed.Store(true)
+				} else if punch(img, b, around, cards, scale) {
 					v.bands[i] = veilBand{b, ui.NewBitmap(img)}
 				}
 			})
 		}
 		wg.Wait()
 		mygo.RunOnMain(timed(func() {
-			for _, b := range v.bands {
-				if b.bmp == nil {
-					fn(nil)
-					return
-				}
+			if failed.Load() {
+				fn(nil)
+				return
 			}
+			// All of a maximized window's may be within it: a veil of none
+			// still times the swap.
+			v.bands = slices.DeleteFunc(v.bands, func(b veilBand) bool { return b.bmp == nil })
 			debugf("veil: %.1f MP taken in %v", float64(px)/1e6, time.Since(t0).Round(100*time.Microsecond))
 			fn(v)
 		}))
@@ -128,10 +197,10 @@ func takeVeil(area winapi.Rect, rects []winapi.Rect, scale float64, span time.Du
 
 // early is a veil taken for a switch before its flights are ready to go.
 type early struct {
-	rects []winapi.Rect
-	v     *veil
-	done  bool
-	fn    func(*veil) // who waits for it, once someone does
+	around []winapi.Ring
+	v      *veil
+	done   bool
+	fn     func(*veil) // who waits for it, once someone does
 }
 
 // foresee takes the veil the windows ws are to leave display d under now,
@@ -143,10 +212,10 @@ func (f *flights) foresee(d *display, ws []catalog.Window) {
 	}
 	e := &early{}
 	for _, w := range ws {
-		e.rects = append(e.rects, w.Frame)
+		e.around = append(e.around, leavingRing(poseOf(w.Frame), squareness(w.HWND), d.mon.Scale()))
 	}
 	f.early[d.mon.Device] = e
-	takeVeil(d.mon.Monitor, e.rects, d.mon.Scale(), veilOut, func(v *veil) {
+	takeVeil(d.mon.Monitor, e.around, d.cardColumn(), d.mon.Scale(), veilOut, func(v *veil) {
 		e.v, e.done = v, true
 		if e.fn != nil {
 			e.fn(v)
@@ -154,18 +223,24 @@ func (f *flights) foresee(d *display, ws []catalog.Window) {
 	})
 }
 
-// leavingVeil hands fn the veil for the windows at rects to leave display d
-// under: the one foreseen, if it was taken for them, else a new one.
-func (f *flights) leavingVeil(d *display, rects []winapi.Rect, fn func(*veil)) {
+// leavingRing is what the veil goes around for a window at at to leave under:
+// all of it goes, the line around it too.
+func leavingRing(at pose, square float32, scale float64) winapi.Ring {
+	return ringOf(at, 0, true, square, scale)
+}
+
+// leavingVeil hands fn the veil for the windows within around to leave
+// display d under: the one foreseen, if it was taken for them, else a new one.
+func (f *flights) leavingVeil(d *display, around []winapi.Ring, fn func(*veil)) {
 	e := f.early[d.mon.Device]
 	delete(f.early, d.mon.Device)
-	same := e != nil && len(e.rects) == len(rects)
-	for _, r := range rects {
-		same = same && slices.Contains(e.rects, r)
+	same := e != nil && len(e.around) == len(around)
+	for _, r := range around {
+		same = same && slices.Contains(e.around, r)
 	}
 	switch {
 	case !same:
-		takeVeil(d.mon.Monitor, rects, d.mon.Scale(), veilOut, fn)
+		takeVeil(d.mon.Monitor, around, d.cardColumn(), d.mon.Scale(), veilOut, fn)
 	case e.done:
 		fn(e.v)
 	default:

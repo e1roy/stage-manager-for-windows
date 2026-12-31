@@ -488,6 +488,26 @@ func (s *strip) cardBand() winapi.Rect {
 	return b
 }
 
+// cardColumn is the column of the screen the cards of the display's strip
+// take, in pixels, as far as one reaches toward the stage at rest or lifted,
+// with its shadow; empty without a strip. A floating strip that is hidden has
+// its where it comes out.
+func (d *display) cardColumn() winapi.Rect {
+	s := d.strip
+	if s == nil || s.rect.Empty() || s.scale <= 0 {
+		return winapi.Rect{}
+	}
+	const shadow = 8
+	all := s.rectToLocal(s.rect)
+	rest, _ := cardTilts(s.a.settings.Tilt)
+	reach, _ := turnedCard(max(all.W-stripPadLeft-stripPadRight, 40)*cardHoverLift, 0, rest, s.sight())
+	r := ui.Rect{W: min(stripPadLeft+reach+shadow, all.W), H: all.H}
+	if s.placed {
+		r = mirror(r, all)
+	}
+	return s.toPixels(r)
+}
+
 // toScreen converts a rectangle in DIPs of the strip window to pixels on
 // the screen. With toLocal and toPixels it is where the strip's DIPs and
 // the screen's pixels meet (AGENTS.md, 坐标): nothing else scales by hand.
