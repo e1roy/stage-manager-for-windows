@@ -146,21 +146,16 @@ func (a *App) start(r *switchRequest) {
 		d.mon.Device, next, hwnds(departing), hwnds(arriving), focus, activate, followed)
 	r.focus = focus
 	a.take(holdSwitch, r)
-	// Stills taken as the pointer came to the strip are fresh enough, and
-	// the windows in the air have theirs; the rest make do with what they
-	// have rather than hold the flights still, unless they have no still.
-	// Those put away since are unpacked meanwhile.
-	var hs []winapi.HWND
+	// The windows in the air have their stills; those on the desktop make do
+	// with what they have rather than hold the flights still (media.depart).
+	// Stills put away since are unpacked meanwhile.
+	var grounded []winapi.HWND
 	wake := hwndsOf(arriving)
 	for _, w := range departing {
 		if _, aloft := air[w.HWND]; aloft {
 			wake = append(wake, w.HWND)
-			continue
-		}
-		if st := a.media.still(w.HWND); st == nil || len(air) == 0 && time.Since(st.at) > 2*time.Second {
-			hs = append(hs, w.HWND)
 		} else {
-			wake = append(wake, w.HWND)
+			grounded = append(grounded, w.HWND)
 		}
 	}
 	if !followed && (activate || focus == 0 || a.park.IsParked(focus)) {
@@ -172,10 +167,13 @@ func (a *App) start(r *switchRequest) {
 	}
 	sw.lap("sort")
 	sw.report("switch: starting")
-	// Each leaving window gets a fresh still to fly into its card with.
-	t0 := time.Now()
-	a.media.prepare(hs, wake, false, 150*time.Millisecond, func() {
-		debugf("switch: captured %d in %v", len(hs), time.Since(t0))
+	renewed := func() {
+		// The end of a switch draws the strips by itself.
+		if !a.busy() {
+			a.redraw()
+		}
+	}
+	a.media.depart(grounded, wake, len(air) == 0, renewed, func() {
 		if !a.live(d) {
 			// The display went, or Stage Manager is quitting, while the
 			// stills were taken: its windows went home with it, and this

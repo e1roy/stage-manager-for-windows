@@ -208,6 +208,42 @@ func (m *media) capture(hs []winapi.HWND, full bool, timeout time.Duration, done
 	m.prepare(hs, nil, full, timeout, done)
 }
 
+// staleAfter is how old the still of a window on the desktop may be for a
+// switch to fly it without asking for a new one.
+const staleAfter = 2 * time.Second
+
+// depart gets the stills ready for a switch that takes the windows of leaving
+// off the desktop and flies those of wake besides, and calls done, on the
+// main thread, for the flights to set off. Only a window with no still at all
+// is waited for. An old one flies as it is, and with renew is taken again
+// meanwhile, for the flight to go on with and the card to keep, renewed
+// running once it is in: a capture of a large window takes longer than a
+// click can wait for, and until the switch commits, the strip still shows,
+// and takes clicks on, the cards from before it.
+func (m *media) depart(leaving, wake []winapi.HWND, renew bool, renewed, done func()) {
+	t0 := time.Now()
+	wake = slices.Clone(wake)
+	var need, old []winapi.HWND
+	for _, h := range leaving {
+		st := m.stills[h]
+		if st == nil {
+			need = append(need, h)
+			continue
+		}
+		wake = append(wake, h)
+		if renew && t0.Sub(st.at) > staleAfter {
+			old = append(old, h)
+		}
+	}
+	if len(old) > 0 {
+		m.capture(old, false, time.Second, renewed)
+	}
+	m.prepare(need, wake, false, 150*time.Millisecond, func() {
+		debugf("switch: captured %d in %v, renewing %d", len(need), time.Since(t0), len(old))
+		done()
+	})
+}
+
 // prepare is capture that also wakes the stills of the windows of wake that
 // rest, for flights about to draw them, within the same timeout: one that
 // is not back by then flies at its card's size.
