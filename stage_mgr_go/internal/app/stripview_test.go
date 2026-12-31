@@ -25,7 +25,9 @@ func testStrip(t *testing.T) (*strip, *[]request, *ui.Tester) {
 	a.act = func(act action, _ *display, s *set) { got = append(got, request{act, s.key}) }
 	d := newDisplay(winapi.Monitor{})
 	d.mon.Work = winapi.Rect{Right: 2000, Bottom: 900}
-	d.mon.Monitor = d.mon.Work
+	// A drag also asks the mouse where it is (aimCard); where the display
+	// is put here, no real pointer can be over the strip or the stage.
+	d.mon.Monitor = d.mon.Work.Offset(-100000, 0)
 	for i, app := range []string{"mail", "notes"} {
 		w := catalog.Window{HWND: winapi.HWND(i + 1), Title: app, App: app, Frame: winapi.Rect{Right: 1600, Bottom: 1000}}
 		d.sets = append(d.sets, newSet([]*group{{app: app, name: app, windows: []catalog.Window{w}, z: i}}))
