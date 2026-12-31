@@ -125,7 +125,7 @@ Download the installer from [Releases](https://github.com/e1roy/stage-manager-fo
 - Always-on-top windows stay above the stage and aren't managed.
 - The stage window list's tile tint is read from the screen, so it doesn't refresh while the strip is off-screen.
 - The frosted panel is a snapshot of what was behind it when it appeared: changes behind it while it stays open won't show through.
-- Flight take-off and landing can show a brief shadow "pop" where the flying proxy's shadow meets the real DWM shadow.
+- After Alt+Tab, while dragging a window, or in the All Windows overview, a window's shadow can still flash for a frame as it takes off or lands. Switches from a card no longer do.
 
 ## Build it yourself
 

@@ -24,6 +24,12 @@ func (r Rect) Offset(dx, dy int32) Rect {
 }
 
 // Intersects reports whether two rectangles share any pixel.
+
+// Inset is r with every edge n pixels further in, or out for a negative n.
+func (r Rect) Inset(n int32) Rect {
+	return Rect{r.Left + n, r.Top + n, r.Right - n, r.Bottom - n}
+}
+
 func (r Rect) Intersects(o Rect) bool {
 	return r.Left < o.Right && o.Left < r.Right && r.Top < o.Bottom && o.Top < r.Bottom
 }

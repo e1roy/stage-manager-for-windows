@@ -74,6 +74,7 @@ stage_mgr_go/
       taskbar.go      任务栏按钮（peek 用）；taskbarcorner.go 是 WindowsBuild / TaskbarCornerFree / IsTaskbar
       process.go（含打包应用的 AppUserModelID：PackageAppID / WindowAppID，取 UWP 图标用）/ version.go / locale.go；proxy.go 读注册表里的系统代理（SystemProxy）
     catalog/   枚举/过滤应用窗口，识别所属应用（含 UWP 宿主），应用显示名；STAGEMANAGER_APP_FILTER 在这里生效
+    appshadow/ 自己画阴影的应用（目前只有企业微信）的阴影参数表：按 exe 名和窗口类查，激活/未激活各一套；纯数据，加应用只改这里（文件头写了测量和拟合方法，有单测对照实测值）
     parking/   停放/放回窗口 + 崩溃恢复日志（Park/Unpark/Rehome/Lift/Recover/CollectEscaped）
     stage/     纯逻辑：每台显示器的舞台、侧边栏分组与顺序（不认识窗口，有单测）；`Keep` 打开后侧边栏把舞台上的应用也列成一组，切换时没有卡片换位置（`AllStages`）
     settings/  设置读取、归一化、原子保存（有单测）
@@ -87,6 +88,7 @@ stage_mgr_go/
       switch.go       舞台切换、真实窗口交接（handover）、切换排队/打断、卡片动作（action/request）
       motion.go       弹簧参数（ω/ζ）与窗口飞行的运动模型 `glide`：打断时继承位置和速度（有单测）；新动画从这里取弹簧，不要就地写参数
       flights.go      每台显示器一层的飞行层：静帧在卡片和舞台间飞行、阴影交接
+      veil.go         起飞、落地时盖在窗口四周的屏幕截图：真窗口在它底下来去，再淡掉，阴影交接看不出来（有单测）
       bridge.go       MyGo 1.0 过渡层 `surface`：自绘窗口（侧边栏、触发角、概览、飞行层）分成若干“区”（`region`），各区从普通状态重画（`redrawRegion`，侧边栏的面板和舞台窗口列表用 `strip.redrawFront`；整体 `redraw` 先跑布局 `prepare` 再重画所有区，`prepare` 报告布局有没有变）；根元素接住指针、按各区登记的 `target` 分发（拖动走 `drag`/`release(canceled)` 回调）；测试里只在手动改了状态后用 `frame(tt)`，只发输入用 `tt.Frame()`；按 key 的补间 `to` 是带速度的弹簧、遵守 ReduceMotion；区重画中要改的 `ui.Animated` 用 `aim`/`jumpTo`/`soon` 推到下一帧
       strip.go        侧边栏窗口：摆放、AppBar、浮动显示/隐藏、点击穿透；收到 `TaskbarCreated`（Explorer 重启）后重新占位
       stripview.go    侧边栏界面：卡片、透视、悬停、拖动、右键菜单、悬停时右上角的关闭按钮（关掉整张卡片的窗口）、底部概览面板、上一个舞台的虚线框（`MarkPrevious`）、台前那张卡片的“幽灵”样式（`AllStages`：半透明加灰度、右下角绿色对钩，指针移上去或点击都左右震动一下；刚点卡片切过来的 `StagedBack` 秒内再点它则回到上一个舞台，`App.backTo`）
@@ -149,13 +151,17 @@ stage_mgr_go/
 
 ## 当前进行中 / 已知问题
 
-- 飞行起飞与落地时窗口阴影“嘭”一下跳变：飞行代理的假阴影与真实 DWM 阴影在交接帧叠加。相关代码在 `flights.go`（`takeOffDelay`、`landingDelay`、`ownShadow`、`shade`）和 `switch.go` 的 `handover`；改这里的时序要录屏逐帧确认。
+- 飞行起飞与落地时窗口阴影“嘭”一下跳变：飞行代理的假阴影与真实 DWM 阴影在交接帧叠加。点卡片切换已用 `veil.go` 解决（见下面“起飞、落地的阴影交接”），Alt+Tab、拖动和概览还没有。相关代码在 `flights.go`（`takeOffDelay`、`landingDelay`、`ownShadow`、`shade`）和 `switch.go` 的 `handover`；改这里的时序要录屏逐帧确认。
 - 侧边栏显示的是离场时的静帧（Windows 不绘制桌面外的窗口）；`PrintWindow` 拍不到内容的窗口显示为带图标的磨砂卡片。
 - 2026-11-03 23:46 桌面停了约 66 秒，Explorer 因 `Windows.UI.Xaml.dll` 崩溃（0xc000027b）；日志里没有拍过外壳窗口，也没有证据表明是我们引起的。曾试过不给 explorer.exe 的窗口（文件资源管理器）拍静帧，但那样它们没有缩小/放大的飞行动画，得不偿失，已撤回。排查同类问题时注意：除了下面 Win+Tab 钩子锁死的那次，`hang-*.log` 里主线程都停在 `GetMessageW`（空闲，不是被我们的代码占住），看门狗报的“卡死”多半是桌面级的消息停滞，不是 Stage Manager 自己卡。
 - Win+Tab 钩子：回调里发 `SendInput` 时，Windows 会在同一线程上重入回调（用户很快松开 Tab 就会赶上）。以前持锁发送，重入时自己等自己，钩子线程和关闭流程都永久卡死。现在状态全用原子变量，`held` 在发送前置位，自己发的键用 `dwExtraInfo`（`maskTag`）标记并直接放行。别在钩子回调里加锁、等待或做任何会阻塞的事。
 - 以管理员权限运行的窗口，非管理员的 Stage Manager for Windows 可能无法移动或激活。
 - Edge 等 Chromium 窗口放回后变成方角、没有阴影：它停放期间自己重算了边框（`WM_NCCALCSIZE`），而 Chromium 找不到所在显示器时会把整个窗口都当成客户区，DWM 就当它没有边框。现在放回（`parking.go` 的 `land`/`homeFlags`）在边框尺寸与停放前不同时（`parked.reframed`，比 `winapi.FrameSize`）带 `SWP_FRAMECHANGED`，让应用按落点重算；没变的窗口不带，免得应用白白重排重画（微信落地时边框闪不是它引起的，见“落地时窗口四周闪”一条）。补送、恢复等不知道原边框的路径仍一律带。判断方法：`DWMWA_EXTENDED_FRAME_BOUNDS` 与 `GetWindowRect` 完全相等（正常窗口两侧和底部各有几像素看不见的缩放边框）。
-- 落地时窗口四周闪一圈细框（浅色窗口如微信最明显）：Windows 11 给每个窗口画一圈描边（`#757575`、40% 不透明，200% 缩放下 2 像素，叠在窗口后面的背景上，激活与否相同），`PrintWindow` 的静帧里没有它，飞行画面又盖住了真的那圈。现在飞行画面自己画（`flights.go` 的 `frameLine`、`shade.line`，卡片处为 0、窗口处为 1），与真窗口重叠时让出最外一圈（`layer.draw` 的 `edge`）；宽度取 `winapi.FrameBorder`。**微信落地时的边框闪烁加了这圈描边后仍未解决**（用户确认，原因未找到，暂时搁置；`reframe` 已排除，下一步可录屏逐帧看阴影交接、早激活和 `landingDelay`）。概览（`overview.go`）还没有这样处理；系统设置里给窗口边框上了强调色时颜色对不上。
+- 落地时窗口四周闪一圈细框（浅色窗口如微信最明显）：Windows 11 给每个窗口画一圈描边（`#757575`、40% 不透明，200% 缩放下 2 像素，叠在窗口后面的背景上，激活与否相同），`PrintWindow` 的静帧里没有它，飞行画面又盖住了真的那圈。现在飞行画面自己画（`flights.go` 的 `frameLine`、`shade.line`，卡片处为 0、窗口处为 1），与真窗口重叠时让出最外一圈（`layer.draw` 的 `edge`）；宽度取 `winapi.FrameBorder`。微信落地时边框闪是阴影交接造成的，见下面“起飞、落地的阴影交接”。概览（`overview.go`）同样处理；系统设置里给窗口边框上了强调色时颜色对不上。
+- `PrintWindow` 会把窗口左、右、下的系统边框（200% 缩放下 2 像素）填成浅灰 `#F3F3F3`，屏幕上看不到这个颜色（那里是 DWM 的描边）；所以 `winapi.Capture` 把描边这一圈整个裁掉，静帧只含描边以内的画面，`flights.go: drawStill`（飞行和概览共用）再按描边宽度画进窗口框内侧，像素与真窗口一一对应。留着这圈，深色窗口飞行时侧边有一条白线；宽度对不上（裁了不缩进，或缩进了没裁），落地时画面会缩放几像素，看起来“收缩一下”。
+- 窗口圆角：Windows 11 是 8px，Windows 10 是直角（`winapi.RoundsWindows`，按内部版本 22000 区分）。卡片、飞行、概览里的窗口画面都从 `stillRadius` / `tileRadius` 取圆角，不要就地写数字，否则落地时四角会跳一下。Windows 11 上最大化、贴靠的窗口也是直角，应用还能自己要求直角或小圆角（`winapi.CornerRadius`）：窗口一端的差别记在 `shade.square`，随飞行渐变到卡片的圆角。用窗口区域自绘边框的应用读不到真实圆角，按 8px 画（企业微信实测就是 8px）。
+- 起飞、落地的阴影交接（`veil.go`）：飞行层重画到屏幕上的时间与系统移动窗口差 0–2 帧，两者的阴影没法在同一帧里交换，差一帧就两层叠加（变黑）或都没有（变白）；而且系统给深色窗口画的阴影比浅色窗口深得多，飞行阴影只有它的约 40%（浅色约 83%），时机对准了也会跳。所以不再追求同一帧：交接前截下窗口四周的屏幕（`takeVeil`）原样盖上，真窗口在它底下来去，然后淡掉——落地 `veilIn` 120ms，起飞 `veilOut` 60ms、飞行阴影同时淡入。起飞那张在拍静帧时就提前截（`foresee`），不多等。**实测**（微信深色模式、200% 缩放、120Hz，白底逐帧录屏，“闪”指比静止阴影深 25% 以上，或先变浅 20% 以上再恢复）：之前 24 次往返落地闪 15、起飞闪 3，单帧跳变中位数约 90%；现在 30 次往返落地 0、起飞 0，单帧跳变 8–9%。更早一版（起飞截图没提前）24 次里起飞有 1 次出现一帧很暗，原因未查明，之后没再出现。代价：落地晚约 80ms，这期间窗口四周的画面是静止的。只把飞行阴影自己淡出不行：真阴影是一帧内整个出现的，淡得越多跳得越大。试过也不行的：重画后再移动、帧开始时移动、`DwmFlush` 对齐、用窗口区域裁剪（`layer.cut`）。拖动窗口或 Alt+Tab 跟随的切换（`hole`/`below`）截图会过时，仍用裁剪；概览也没有用 veil。改这里要逐帧录屏、多跑几轮再下结论。
+- 概览盖在真窗口、卡片上时（起飞前、落地后）自己不画阴影和描边（`drawTile` 的 `over`），否则两层阴影叠在一起会跳一下。应用自绘的阴影：在 `appshadow` 表里的由飞行和概览直接画，不在表里的飞行时用 DWM 缩略图实时照搬（`ownShadow`），概览里没有。微信用的是系统标准阴影（与同尺寸普通窗口逐像素相同），不需要定制。未处理：点选的窗口一律按激活阴影落地，而 Chromium 这类自绘边框的窗口始终是未激活的阴影。
 - 飞行层、概览这类整屏窗口上，不要给会转动或移动的画面套圆角裁剪（`style.Overflow(style.Clip)` 加 `Radius`）：MyGo 的 GPU 渲染器每帧重做裁剪蒙版，5K 屏上每张约 100ms，一次切换从 50 帧掉到 5–15 帧。圆角直接给 `ui.Image` 的 `Radius`。`BenchmarkFlights` 只测 CPU 构建，看不出这种问题；改飞行画法后要看 `debug.log` 里 `flights:` 的帧数。
 - 拖动窗口时，飞行层不能压到被拖窗口下面：那样系统很少把飞行层的画面送上屏幕，约 700ms 只有 30–40 帧。现在飞行层留在最上层，每帧避开被拖窗口所在的区域（`flights.go` 的 `hole`），看起来像从它下面飞过。`STAGEMANAGER_DEBUG` 下每次飞行结束记一行 `flights: ...: N frames in ..., longest gap ...`，排查卡顿先看这一行。
 - 动画卡顿的排查（`STAGEMANAGER_DEBUG`，`start-stage-manager.bat` 还会打开 `MYGO_FRAME_STATS=1`）：

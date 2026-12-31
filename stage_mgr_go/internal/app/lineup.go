@@ -299,7 +299,7 @@ func (s *strip) lineTile(w catalog.Window, name string, i, n int, r, thumb ui.Re
 			pic.X -= r.X
 			pic.Y -= r.Y
 			if st := a.media.still(w.HWND); st != nil {
-				ui.Image(st.card).Fit(ui.FillBox).Style(posRect(fitIn(pic, w.Aspect())), style.Radius(3))
+				ui.Image(st.card).Fit(ui.FillBox).Style(posRect(fitIn(pic, w.Aspect())), style.Radius(min(stillRadius(pic.H), 3)))
 			} else if icon := a.media.cachedIcon(w); icon != nil {
 				sz := min(pic.H*0.6, 28)
 				ui.Image(icon).Style(pos(pic.X+(pic.W-sz)/2, pic.Y+(pic.H-sz)/2, sz, sz), style.Opacity(0.8))

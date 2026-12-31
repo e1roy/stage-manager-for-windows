@@ -54,8 +54,8 @@ func (d *dib) free() {
 	procDeleteDC.Call(d.dc)
 }
 
-// Capture takes a still of a window's visible frame, at most maxHeight
-// pixels tall, by asking it to draw itself (PrintWindow with full content,
+// Capture takes a still of a window's visible frame, without the line DWM
+// draws around it, at most maxHeight pixels tall, by asking it to draw itself (PrintWindow with full content,
 // which includes what it draws with DirectX); nil for a minimized window or
 // one that drew nothing. The window's own thread draws the picture, so a
 // hung window can hold the call up: call it off the main thread.
@@ -71,6 +71,13 @@ func Capture(h HWND, maxHeight int) *image.RGBA {
 	// The visible frame inside the window rectangle: DWM draws no resize borders.
 	vis := image.Rect(int(frame.Left-bounds.Left), int(frame.Top-bounds.Top), int(frame.Right-bounds.Left), int(frame.Bottom-bounds.Top)).
 		Intersect(image.Rect(0, 0, int(bounds.W()), int(bounds.H())))
+	// Nor is the line DWM draws around the frame in the picture: PrintWindow
+	// fills its place with a plain light color, or with what the app draws
+	// under it, never seen on the screen. The picture is what is within the
+	// line, where flights draw it.
+	if !IsZoomed(h) && CastsFrameShadow(h) {
+		vis = vis.Inset(int(FrameBorder(h)))
+	}
 	if vis.Empty() {
 		return nil
 	}

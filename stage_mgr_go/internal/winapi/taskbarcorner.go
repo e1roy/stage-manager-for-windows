@@ -35,6 +35,10 @@ var windowsBuild = sync.OnceValue(func() uint32 {
 	return vi.build
 })
 
+// RoundsWindows reports whether Windows rounds the corners of windows, by 8
+// pixels at 100%, as Windows 11 does; Windows 10 leaves them square.
+func RoundsWindows() bool { return WindowsBuild() >= 22000 }
+
 // regDWORD reads a DWORD value, reporting whether there is one.
 func regDWORD(root uintptr, path, name string) (uint32, bool) {
 	p, _ := syscall.UTF16PtrFromString(path)

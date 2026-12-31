@@ -70,6 +70,8 @@ func TestLayers(t *testing.T) {
 		"i18n":     {},
 		"update":   {},
 		"archtest": {},
+		// Measurements alone: it is handed names, not windows.
+		"appshadow": {},
 	}
 	for _, f := range sources(t) {
 		// A package not named in the table would be watched by no one:
@@ -84,7 +86,7 @@ func TestLayers(t *testing.T) {
 		ok, _ := allowed[f.pkg]
 		if f.pkg == "app" {
 			// App is the top: everything under it is allowed.
-			ok = []string{"winapi", "catalog", "parking", "stage", "settings", "i18n", "update"}
+			ok = []string{"winapi", "catalog", "parking", "stage", "settings", "i18n", "update", "appshadow"}
 		}
 		for _, imp := range f.ast.Imports {
 			path, _ := strconv.Unquote(imp.Path.Value)

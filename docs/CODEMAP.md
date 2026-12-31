@@ -99,6 +99,8 @@ stage_mgr_go/
 - `stage.Display`：舞台上应用的有序列表、侧边栏的卡片分组、`above`（从哪张卡片上来的）、`recent`（回退用）、`changedAt`（`Settling` 靠它）、`Rekey`（窗口拆开或合回时给舞台和侧边栏里的应用改名，位置不变）、`keep`（`Keep(true)` 后侧边栏把台前的应用也列成一组，在 `sets` 里占一个槽位，`Switch` 不挪任何卡片：离场的应用留在自己的槽位，台前的新组取被点卡片的槽位，加入舞台的取舞台自己的槽位；新应用追加在最下面；`Leave` 原地不动；`Split` 也能拆台前的组：应用先都留在台上，下一次 `Switch` 时各回各的槽位；不 `Keep` 时台前的组不在侧边栏里，拆不了）。
 - `catalog.Window`：`App` 是一起上下舞台的单元——应用本身，或开了 `SplitWindows` 时的单扇窗口（`catalog.Unit` = `程序key#HWND`）；`Program` 始终是应用本身，图标缓存（`media.cachedIcon`）和应用名按它。`Catalog.Splits` 由 app 注入，读的是 `App.grouping`。
 - `catalog.Catalog`：`Windows()`（可见的应用窗口，z 序）、`Movable()`（所有可能被移走的窗口）、`Name()`；`catalog.ShadowWindow` 找应用自绘的阴影窗口。
+- `veil`（`veil.go`）：起飞、落地时盖住窗口四周的屏幕截图，`foresee`/`leavingVeil`（起飞）、`trip.land` 里的 `takeVeil`（落地）取图，`liftOnceHome` 在真窗口画出来后让它淡掉；`trip.gated` 让起飞等它上屏。
+- `appshadow.Shadow`（`internal/appshadow`）：应用自绘阴影的实测参数（`For(exe, class)` 查表，`Look` 是一种状态下的样子）。`flights.go: appShadow` 查到后由 `ownShade` 变成 `shade`，飞行和概览共用；查不到才退回 `ownShadow` 的实时缩略图。
 
 ## 关键流程
 

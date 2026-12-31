@@ -163,6 +163,13 @@ func (a *App) start(r *switchRequest) {
 			wake = append(wake, w.HWND)
 		}
 	}
+	if !followed && (activate || focus == 0 || a.park.IsParked(focus)) {
+		// Those on the desktop leave under a veil (flights.run).
+		a.flights.foresee(d, slices.DeleteFunc(slices.Clone(departing), func(w catalog.Window) bool {
+			_, aloft := air[w.HWND]
+			return aloft
+		}))
+	}
 	sw.lap("sort")
 	sw.report("switch: starting")
 	// Each leaving window gets a fresh still to fly into its card with.
@@ -280,8 +287,9 @@ func (h *handover) takeOff() {
 }
 
 // land brings the arriving windows home under the flights, and shows the
-// cards the departing ones flew into under theirs.
-func (h *handover) land() {
+// cards the departing ones flew into under theirs. It runs sent as soon as
+// the windows were sent off.
+func (h *handover) land(sent func()) {
 	clear(h.d.landing)
 	// Not on a display gone or no longer managed while the flights were
 	// out: its windows went home with it (App.release), and this would
@@ -305,13 +313,15 @@ func (h *handover) land() {
 		// the window they stay under: they come home on top, and it goes back
 		// above them in the same raise, not in one of its own that would race
 		// with theirs.
-		h.a.park.UnparkUnder(h.front, parked...)
+		h.a.park.UnparkThen(h.front, sent, parked...)
 		if h.activate && !h.early && h.focus != 0 {
 			ok := winapi.Activate(h.focus)
 			debugf("activate late %x ok=%v fg=%x", h.focus, ok, winapi.Foreground())
 		}
 		h.a.livenLater(h.arriving)
+		return
 	}
+	sent()
 }
 
 // stop hands the switch over to the one asked for meanwhile, mid-flight:
