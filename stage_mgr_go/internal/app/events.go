@@ -409,14 +409,32 @@ func (a *App) finishMinimize(h winapi.HWND, t *minimizeTarget) {
 
 // minimizeTo switches display d to next for a minimize, the foreground
 // Windows handed on meanwhile not followed: the stage that comes back is
-// the one to be in, should there be one.
+// the one to be in, should there be one. With none the user is on the
+// desktop, as after minimizing the last window without Stage Manager, rather
+// than still in the window that went.
 func (a *App) minimizeTo(d *display, next []string) {
 	a.fg.h = 0
 	if a.fg.timer != nil {
 		a.fg.timer.Stop()
 		a.fg.timer = nil
 	}
-	a.switchStage(d, next, 0, len(next) > 0, false)
+	r := &switchRequest{d: d, next: next, activate: len(next) > 0, minimized: true}
+	if len(next) == 0 && a.leavesFocus(d) {
+		r.focus, r.activate = winapi.ShellWindow(), true
+	}
+	a.start(r)
+}
+
+// leavesFocus reports whether the user is in a window that goes as the stage
+// of display d empties, or in one that is parked: not on another display, nor
+// in an exception, which keep the foreground.
+func (a *App) leavesFocus(d *display) bool {
+	fg := catalog.RootOwner(winapi.Foreground())
+	if a.park.IsParked(fg) {
+		return true
+	}
+	w, ok := a.listed(fg)
+	return ok && a.displayOf(w) == d
 }
 
 // settleMinimize ends a minimize left to Windows, as Windows' own: the

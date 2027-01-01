@@ -366,6 +366,11 @@ type switchRequest struct {
 	// over by another that kept the window on the stage would send it to
 	// that old place the next time it left.
 	homes map[winapi.HWND]winapi.Rect
+	// minimized is set for a switch that takes the stage away because a
+	// window on it was minimized (minimizeTo). Such a stage is none to go
+	// back to: two windows minimized in turn would bring each other back
+	// for good, and never show the desktop.
+	minimized bool
 	// picked is set for a switch asked for by a click on a card (pick):
 	// once it commits, a click on that card takes the user back (backTo).
 	picked bool
@@ -395,7 +400,11 @@ func (r *switchRequest) commit(now time.Time) {
 	if r.split != "" {
 		r.d.model.Split(r.split)
 	}
+	left := slices.DeleteFunc(r.d.model.Stage(), func(app string) bool { return slices.Contains(r.next, app) })
 	r.d.model.Switch(r.next, now)
+	if r.minimized {
+		r.d.model.Forget(left...)
+	}
 	// Any other way to the stage, the taskbar, Alt+Tab or the wallpaper,
 	// ends the time a click on its card goes back: the user went on, not
 	// back, and the card, clicked, shakes.
