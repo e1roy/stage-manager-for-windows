@@ -102,6 +102,8 @@ var en = Strings{
 	HighDesc:         "Up to about 1 GB; more apps stay sharp when you switch back to them.",
 	LightFlights:     "Lighter animation on high-DPI displays",
 	LightFlightsDesc: "Windows fly as sharp as on a display scaled to 100%, so at 200%, each frame draws a quarter of the pixels and the animation stays smooth. They blur slightly in flight and are sharp again once they land.",
+	LiveFlights:      "Show the real window while switching",
+	LiveFlightsDesc:  "Windows fly as Windows itself draws them, sharp all the way, instead of as a picture taken earlier. Uses less memory; the quality above then no longer matters for switching.",
 	FlightSpeed:      "Switch animation speed",
 	FlightSpeedDesc:  "How fast windows fly from the sidebar to the stage and back.",
 

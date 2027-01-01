@@ -12,7 +12,7 @@ import (
 // setting must be either in Default() or here: one forgotten in Default()
 // would start out as zero, off or empty without anybody having decided so.
 var zeroByDefault = []string{
-	"Language", "Displays", "Sides", "SplitWindows", "AllStages", "MinimizeToStrip",
+	"Language", "Displays", "Sides", "SplitWindows", "AllStages", "MinimizeToStrip", "LiveFlights",
 }
 
 func TestDefaultsDecided(t *testing.T) {

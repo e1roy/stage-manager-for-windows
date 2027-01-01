@@ -357,3 +357,17 @@ func TestShortcutOf(t *testing.T) {
 		}
 	}
 }
+
+// Flying the windows themselves is off until asked for.
+func TestSettingsLiveFlights(t *testing.T) {
+	sw, tt := settingsTester(t, 2)
+	for _, want := range []bool{true, false} {
+		if err := tt.Click(sw.a.tr().LiveFlights); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		if sw.a.settings.LiveFlights != want {
+			t.Fatalf("the setting is %v after the click, want %v", !want, want)
+		}
+	}
+}

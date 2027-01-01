@@ -1091,7 +1091,7 @@ func (a *App) applySettings(s settings.Settings) {
 	if old.HideInactive && !s.HideInactive {
 		a.park.RestoreAll()
 	}
-	if old.Quality != s.Quality || old.LightFlights != s.LightFlights {
+	if old.Quality != s.Quality || old.LightFlights != s.LightFlights || old.LiveFlights != s.LiveFlights {
 		a.media.apply(s)
 	}
 	// Turned off, the red dot goes at once; turned on, it comes back if

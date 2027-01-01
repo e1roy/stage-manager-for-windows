@@ -95,6 +95,7 @@ stage_mgr_go/
       stripview.go    侧边栏界面：卡片、透视、悬停、拖动、右键菜单、悬停时右上角的关闭按钮（关掉整张卡片的窗口）、底部概览面板、上一个舞台的虚线框（`MarkPrevious`）、台前那张卡片的“幽灵”样式（`AllStages`：半透明加灰度、右下角绿色对钩，指针移上去或点击都左右震动一下；刚点卡片切过来的 `StagedBack` 秒内再点它则回到上一个舞台，`App.backTo`）
       autohide.go     浮动侧边栏给全屏应用、以及压住卡片的例外应用窗口让位（`AutoHideSidebar`，例外窗口在别处时照常能唤出）：`fullScreen` 判断全屏（`winapi/fullscreen.go`），事件驱动，`refresh` 兜底
       layout.go       纯几何：卡片布局、窗口叠放、图标位置、右侧镜像；`lean` 让所有卡片共用一个灭点（显示器竖直方向的中线，与 macOS 一致），`sight` 是视距（显示器长边的三分之一，屏幕越大越平缓），侧边栏、飞行层、概览画倾斜的窗口都要带上它，否则交接时会跳（有单测）
+      livewindow.go   飞行中的窗口由 DWM 实时显示（`LiveFlights`，默认关）：每扇窗口一张缩略图，画在飞行层之上；DWM 缩略图不能倾斜，所以卡片附近仍飞静帧，超过卡片静帧的大小后（`liveShare`）换成它，静帧就不再画。要避开被拖窗口（`hole`）时不用，缩略图没法挖洞
       media.go        静帧（PrintWindow）与图标缓存、内存预算（Quality / LightFlights）
       rest.go         飞行静帧的闲置压缩：`restAfter` 没用过的飞行图无损压缩（flate）后放掉原图，悬停、切换、打开概览前由 `media.prepare` 在 goroutine 里解压；收起后把内存还给系统；GC 余量 `gcPercent`（有单测）
       idle.go         整屏窗口（飞行层、概览）隐藏 `idleAfter`（45s）后以 8×8 像素短暂显示、画两帧再隐藏，让 MyGo 把整屏大小的交换链缓冲换成小的（`idleWindow`：`hid`/`stop`/`shrink`）
