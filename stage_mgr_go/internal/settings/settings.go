@@ -120,6 +120,10 @@ type Settings struct {
 	// app or an exception, so that it cannot cover the app or take its
 	// clicks. It is on unless turned off, settings from before it included.
 	AutoHideSidebar bool `json:"autoHideSidebar"`
+	// EdgeOnly keeps a floating strip hidden, with or without room for it,
+	// until the pointer comes to the screen's edge, as macOS does with its
+	// recent applications turned off.
+	EdgeOnly bool `json:"edgeOnly"`
 	// ClickDesktopClears sends the stage to the strip when the wallpaper
 	// is clicked.
 	ClickDesktopClears bool `json:"clickDesktopClears"`

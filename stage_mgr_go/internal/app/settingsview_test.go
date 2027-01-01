@@ -357,3 +357,28 @@ func TestShortcutOf(t *testing.T) {
 		}
 	}
 }
+
+// The edge-only switch reaches the settings, and is out of reach for a fixed
+// strip, which never hides.
+func TestSettingsEdgeOnly(t *testing.T) {
+	sw, tt := settingsTester(t, 1)
+	tr := sw.a.tr()
+	_ = tt.Click(tr.EdgeOnly)
+	tt.Frame()
+	if sw.a.settings.EdgeOnly {
+		t.Fatal("the switch works with a fixed strip")
+	}
+	if err := tt.Click(tr.Floating); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	for _, want := range []bool{true, false} {
+		if err := tt.Click(tr.EdgeOnly); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		if sw.a.settings.EdgeOnly != want {
+			t.Fatalf("the setting is %v after the click, want %v", !want, want)
+		}
+	}
+}

@@ -631,3 +631,83 @@ func TestLandedCardWaitsForThePointer(t *testing.T) {
 		t.Fatalf("the pointer moved, yet the card is to lift to %v", an.lift.Target())
 	}
 }
+
+// A floating strip with room shows by itself, unless only the screen's edge
+// may bring it out. Then neither room nor a switch does, but a switch made
+// from a strip that is out keeps it out for the windows to land.
+func TestStripEdgeOnly(t *testing.T) {
+	s, _, _ := testStrip(t)
+	s.visible = true
+	s.a.settings.EdgeOnly = true
+	if !s.restsOut() {
+		t.Fatal("the setting hides a fixed strip")
+	}
+	s.a.settings.Mode = settings.Floating
+	s.a.settings.EdgeOnly = false
+	if !s.restsOut() {
+		t.Fatal("a floating strip with room does not show")
+	}
+	s.a.settings.EdgeOnly = true
+	if s.restsOut() {
+		t.Fatal("the strip shows with the pointer away from the edge")
+	}
+
+	s.setShown(false)
+	s.holdOpen(time.Second)
+	if s.shown || !s.holdUntil.IsZero() || !s.lastInside.IsZero() {
+		t.Fatal("a switch brought the strip out")
+	}
+	s.setShown(true)
+	s.holdOpen(time.Second)
+	if !s.shown || s.holdUntil.IsZero() {
+		t.Fatal("a strip that is out does not stay for the windows to land")
+	}
+}
+
+// The poll hides the strip with the pointer away, room or not, and brings it
+// out at the screen's edge.
+func TestStripEdgeOnlyPoll(t *testing.T) {
+	s, _, _ := testStrip(t)
+	s.a.settings.Mode = settings.Floating
+	s.a.settings.EdgeOnly = true
+	s.a.settings.StageList = false
+	// There is no window behind the view: it counts as showing, and is not
+	// slid all the way out, for the poll to have none to show or hide.
+	s.visible = true
+	m := s.d.mon.Monitor
+	away := winapi.Point{X: m.Left + 1000, Y: m.Top + 450}
+	edge := winapi.Point{X: m.Left, Y: m.Top + 450}
+	now := time.Now()
+	s.poll(away, now)
+	if s.shown {
+		t.Fatal("out with the pointer away")
+	}
+	for i := range 40 {
+		s.poll(edge, now.Add(time.Duration(i)*16*time.Millisecond))
+	}
+	if !s.shown {
+		t.Fatal("the pointer at the edge did not bring it out")
+	}
+
+	// Between two cards it stays; away from them it goes after edgeHide.
+	r0, r1 := s.hits[0], s.hits[1]
+	s.rect = s.rect.Offset(m.Left-s.rect.Left, 0)
+	gap := winapi.Point{X: s.rect.Left + 100, Y: s.rect.Top + int32((r0.Y+r0.H+r1.Y)/2)}
+	now = now.Add(time.Second)
+	s.lastInside = now
+	for i := range 100 {
+		now = now.Add(time.Duration(i%2) * 32 * time.Millisecond)
+		s.poll(gap, now)
+	}
+	if !s.shown {
+		t.Fatal("went with the pointer between two cards")
+	}
+	s.poll(away, now.Add(edgeHide-time.Millisecond))
+	if !s.shown {
+		t.Fatal("went before its time")
+	}
+	s.poll(away, now.Add(edgeHide))
+	if s.shown {
+		t.Fatal("still out after the pointer left")
+	}
+}
