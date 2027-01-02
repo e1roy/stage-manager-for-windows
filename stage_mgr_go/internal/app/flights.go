@@ -233,6 +233,7 @@ type flight struct {
 	square       float32           // how square its real window's corners are (squareness)
 	app          *appshadow.Shadow // the shadow its app draws, if known
 	own          *ownShadow        // that shadow live, if it draws one not known
+	live         *liveWindow       // the window itself, over its still; nil if only that flies
 }
 
 // badge is an app's icon on a card that flights land in, in screen pixels.
@@ -594,12 +595,14 @@ func ringOf(at pose, border float64, casts bool, square float32, scale float64) 
 	return winapi.Ring{Inner: r.Inset(int32(border)), Outer: r.Inset(-int32(cutReach * scale)), Radius: int32(math.Round(radius))}
 }
 
-// release lets go of the shadows the flights show of their apps' own.
+// release lets go of what the flights show of their windows live: the
+// shadows their apps draw, and the windows themselves.
 func (l *layer) release() {
 	for _, fl := range l.list {
 		if fl.own != nil {
 			fl.own.release()
 		}
+		fl.live.release()
 	}
 }
 
@@ -853,6 +856,9 @@ func (f *flights) run(d *display, departing, arriving []catalog.Window, from map
 		// Above the strip, which a floating strip that just came out may be.
 		l.raise()
 	}
+	// The windows a switch before left in the air show until the new ones
+	// are in their place.
+	gone := l.takeLive()
 	l.release()
 	sw.lap("order layer")
 	for i := range list {
@@ -862,6 +868,22 @@ func (f *flights) run(d *display, departing, arriving []catalog.Window, from map
 		}
 	}
 	sw.lap("app shadows")
+	// DWM draws them over all the layer draws, which a hole cannot clip.
+	if f.a.settings.LiveFlights && hole == 0 {
+		for i := range list {
+			fl := &list[i]
+			if f.a.media.still(fl.hwnd) == nil {
+				continue // its icon flies
+			}
+			if fl.live = newLiveWindow(l.hwnd, fl.hwnd); fl.turned {
+				fl.live.show(l.rect, fl.from, float64(fl.fromOp*liveShare(fl.from.h, l.scale)))
+			}
+		}
+	}
+	for _, w := range gone {
+		w.release()
+	}
+	sw.lap("live windows")
 	defer sw.report("flights: setting off")
 	t := newTrip(list, f.a.flightSpan(), now)
 	if debugOn {
@@ -1345,6 +1367,7 @@ func (l *layer) paint() {
 		square float32
 		edge   float32
 		line   bool
+		live   bool // the window itself shows in its place
 	}
 	stills := make([]still, len(l.list))
 	for i := range l.list {
@@ -1384,11 +1407,19 @@ func (l *layer) paint() {
 			}
 			f.own.show(l.rect, at, near*float64(op))
 		}
-		stills[i] = still{at, op, sh, look.square, edge, casting}
+		share := liveShare(at.h, l.scale)
+		f.live.show(l.rect, at, float64(op*share))
+		stills[i] = still{at, op, sh, look.square, edge, casting, f.live != nil && share >= 1}
 	}
 	if !cut {
 		for i, s := range stills {
-			l.draw(l.list[i].still, s.at, s.op, s.sh, s.square, s.edge, s.line, 0, 0)
+			pic := l.list[i].still
+			if s.live {
+				// Not even under it: as the real window takes over, the still
+				// would show for the frame between DWM's and the layer's.
+				pic = nil
+			}
+			l.draw(pic, s.at, s.op, s.sh, s.square, s.edge, s.line, 0, 0)
 		}
 	} else {
 		// The flights show in the bands around the hole, each clipping
@@ -1493,7 +1524,13 @@ func (l *layer) draw(still *ui.Bitmap, at pose, op float32, sh shade, square, ed
 // then where the real window has it, and nothing shrinks or grows as the one
 // gives way to the other. With line, the line is drawn too; else the real
 // one shows through.
+//
+// Without a still, only the shadow is drawn: DWM shows the window there.
 func drawStill(still *ui.Bitmap, r ui.Rect, radius float32, sh shade, edge float32, line bool, turned style.Attr) {
+	if still == nil {
+		ui.Box().Style(posRect(r), style.Radius(radius), sh.shadow(), turned)
+		return
+	}
 	if edge <= 0 {
 		ui.Image(still).Fit(ui.FillBox).Style(posRect(r), style.Radius(radius), sh.shadow(), turned)
 		return

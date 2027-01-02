@@ -104,6 +104,8 @@ var zhHans = Strings{
 	HighDesc:         "最多约 1 GB，更多应用切回时依然清晰。",
 	LightFlights:     "高分屏上减轻动画负担",
 	LightFlightsDesc: "窗口飞行时按 100% 缩放的清晰度绘制，200% 的屏幕每帧只需画四分之一的像素，动画更流畅。飞行中略有模糊，落地后立即恢复清晰。",
+	LiveFlights:      "切换时显示真实窗口",
+	LiveFlightsDesc:  "飞行时由系统直接显示窗口本身的画面，而不是事先截好的图，不会先模糊再变清晰，也更省内存。打开后，切换不再受上面的画质影响。",
 	FlightSpeed:      "展开与收起速度",
 	FlightSpeedDesc:  "窗口从侧边栏飞到舞台、以及从舞台收回侧边栏的快慢。",
 

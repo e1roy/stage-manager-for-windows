@@ -1126,6 +1126,7 @@ func (sw *settingsWindow) stagePane(f form, tr *i18n.Strings) {
 			}, tr.Low, tr.Medium, tr.High)
 		}, option{tr.Low, tr.LowDesc, chosen(0)}, option{tr.Medium, tr.MediumDesc, chosen(1)}, option{tr.High, tr.HighDesc, chosen(2)})
 		f.row(tr.LightFlights, tr.LightFlightsDesc, func() { f.toggle(&sw.s.LightFlights, tr.LightFlights) })
+		f.row(tr.LiveFlights, tr.LiveFlightsDesc, func() { f.toggle(&sw.s.LiveFlights, tr.LiveFlights) })
 	})
 }
 
