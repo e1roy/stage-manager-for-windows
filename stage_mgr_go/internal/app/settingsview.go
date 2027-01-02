@@ -56,6 +56,9 @@ type settingsWindow struct {
 	// recordKey and keyFree are the App's, which reach the system too.
 	recordKey func(on bool)
 	keyFree   func(key string) bool
+	// later runs what waits for a slider to rest: after, which needs the
+	// main loop tests have not.
+	later func(time.Duration, func()) *time.Timer
 
 	login *ui.Signal[bool]
 	icon0 *ui.Bitmap
@@ -111,7 +114,7 @@ func (a *App) openSettings() {
 
 func newSettingsWindow(a *App) *settingsWindow {
 	sw := &settingsWindow{a: a, tab: ui.NewSignal(0), tick: ui.NewSignal(uint64(0)), news: ui.NewSignal(uint64(0)),
-		mirrors: map[any]mirrored{}, save: a.applySettings, recordKey: a.recordKey, keyFree: a.keyFree, login: ui.NewSignal(false)}
+		mirrors: map[any]mirrored{}, save: a.applySettings, recordKey: a.recordKey, keyFree: a.keyFree, later: after, login: ui.NewSignal(false)}
 	sw.load()
 	if a.trayIcon != nil {
 		sw.icon0, _ = ui.DecodeBitmap(a.trayIcon)
@@ -901,7 +904,7 @@ func (sw *settingsWindow) stripPane(f form, tr *i18n.Strings) {
 				if sw.widthTimer != nil {
 					sw.widthTimer.Stop()
 				}
-				sw.widthTimer = after(180*time.Millisecond, show)
+				sw.widthTimer = sw.later(180*time.Millisecond, show)
 			})
 		})
 	})
