@@ -597,11 +597,14 @@ func (f form) slider(v *float64, lo, hi, step, def float64, label func(float64) 
 // toggle is a switch of the setting *v, a field of sw.s, labelled for
 // assistive technology as its row is, applied as it turns. It turns the
 // setting's mirror itself, so the rows that need it follow at once.
-func (f form) toggle(v *bool, label string) {
+func (f form) toggle(v *bool, label string) { f.toggleThen(v, label, f.sw.apply) }
+
+// toggleThen is a toggle that calls changed in place of applying the settings.
+func (f form) toggleThen(v *bool, label string, changed func()) {
 	on := f.sw.flag(v)
 	ui.Switch(on, "").Label(label).Disabled(f.off).OnChange(func() {
 		*v = on.Peek()
-		f.sw.apply()
+		changed()
 	})
 }
 
@@ -853,9 +856,16 @@ func (sw *settingsWindow) generalPane(f form, tr *i18n.Strings) {
 	})
 }
 
+// stripPane sets the strips up. A floating strip that is away comes out for a
+// moment while what it looks like is set, as it would not be seen otherwise.
 func (sw *settingsWindow) stripPane(f form, tr *i18n.Strings) {
 	def := settings.Default()
 	px := dips(tr)
+	// What changes how the strips look shows them as it does.
+	show := func() {
+		sw.apply()
+		sw.a.showStrips()
+	}
 	mode := mirrorOf(sw, &sw.s.Mode, func() int {
 		if sw.s.Mode == settings.Floating {
 			return 1
@@ -891,16 +901,16 @@ func (sw *settingsWindow) stripPane(f form, tr *i18n.Strings) {
 				if sw.widthTimer != nil {
 					sw.widthTimer.Stop()
 				}
-				sw.widthTimer = after(180*time.Millisecond, sw.apply)
+				sw.widthTimer = after(180*time.Millisecond, show)
 			})
 		})
 	})
 	f.section(tr.Cards, func() {
 		f.row(tr.Spacing, "", func() {
-			f.slider(&sw.s.Spacing, 0, settings.MaxSpacing, 0, def.Spacing, px, sw.apply)
+			f.slider(&sw.s.Spacing, 0, settings.MaxSpacing, 0, def.Spacing, px, show)
 		})
 		f.row(tr.CardsAt, tr.CardsAtTip, func() {
-			f.slider(&sw.s.CardsAt, settings.MinCardsAt, settings.MaxCardsAt, 0, def.CardsAt, percent, sw.apply)
+			f.slider(&sw.s.CardsAt, settings.MinCardsAt, settings.MaxCardsAt, 0, def.CardsAt, percent, show)
 		},
 			option{label: tr.CardsAtMid, text: tr.CardsAtMidDesc},
 			option{label: tr.CardsAtDown, text: tr.CardsAtDownDesc},
@@ -908,7 +918,7 @@ func (sw *settingsWindow) stripPane(f form, tr *i18n.Strings) {
 			option{label: tr.CardsAtList, text: tr.CardsAtListDesc},
 			option{label: tr.CardsAtCrowd, text: tr.CardsAtCrowdDesc})
 		f.row(tr.IconSize, "", func() {
-			f.slider(&sw.s.IconScale, settings.MinIconScale, settings.MaxIconScale, 0, def.IconScale, percent, sw.apply)
+			f.slider(&sw.s.IconScale, settings.MinIconScale, settings.MaxIconScale, 0, def.IconScale, percent, show)
 		})
 		steps := func(v float64) string {
 			if n := int(math.Round(v)); n > 0 {
@@ -918,7 +928,7 @@ func (sw *settingsWindow) stripPane(f form, tr *i18n.Strings) {
 		}
 		f.row(tr.Tilt, tr.TiltDesc, func() {
 			// A card as the strip turns it, which shows the setting even
-			// while the strip is behind this window. It is drawn turned by
+			// where no strip has a card to show it. It is drawn turned by
 			// hand: MyGo loses elements in perspective this far from the
 			// left of a window.
 			tilt := ui.NewSignal(sw.s.Tilt)
@@ -947,7 +957,7 @@ func (sw *settingsWindow) stripPane(f form, tr *i18n.Strings) {
 				if n := int(math.Round(v)); n != sw.s.Tilt {
 					sw.s.Tilt = n
 					tilt.Set(n)
-					sw.apply()
+					show()
 				}
 			})
 		})
@@ -955,15 +965,15 @@ func (sw *settingsWindow) stripPane(f form, tr *i18n.Strings) {
 	// What the strip shows besides the cards: the windows on the stage,
 	// which card is the stage last left, and the stage's own.
 	f.section(tr.StripShows, func() {
-		f.row(tr.StageList, tr.StageListDesc, func() { f.toggle(&sw.s.StageList, tr.StageList) })
-		f.row(tr.MarkPrevious, tr.MarkPreviousDesc, func() { f.toggle(&sw.s.MarkPrevious, tr.MarkPrevious) })
+		f.row(tr.StageList, tr.StageListDesc, func() { f.toggleThen(&sw.s.StageList, tr.StageList, show) })
+		f.row(tr.MarkPrevious, tr.MarkPreviousDesc, func() { f.toggleThen(&sw.s.MarkPrevious, tr.MarkPrevious, show) })
 		// The stage's own card, listed in its slot, as a ghost.
-		f.row(tr.AllStages, "", func() { f.toggle(&sw.s.AllStages, tr.AllStages) })
+		f.row(tr.AllStages, "", func() { f.toggleThen(&sw.s.AllStages, tr.AllStages, show) })
 		f.child(&sw.s.AllStages, tr.Opacity, "", "", func(f form) {
-			f.slider(&sw.s.StagedOpacity, settings.MinStagedOpacity, settings.MaxStagedOpacity, 0, def.StagedOpacity, percent, sw.apply)
+			f.slider(&sw.s.StagedOpacity, settings.MinStagedOpacity, settings.MaxStagedOpacity, 0, def.StagedOpacity, percent, show)
 		})
 		f.child(&sw.s.AllStages, tr.Grayscale, "", "", func(f form) {
-			f.slider(&sw.s.StagedGray, 0, 1, 0, def.StagedGray, percent, sw.apply)
+			f.slider(&sw.s.StagedGray, 0, 1, 0, def.StagedGray, percent, show)
 		})
 		back := func(v float64) string {
 			if math.Round(v) == 0 {

@@ -546,13 +546,26 @@ func (s *strip) restingLayout() (stripLayout, float32) {
 }
 
 // panelPeek is how long the strips show the overview's panel after the
-// settings size it, though the pointer is not there.
+// settings size it, though the pointer is not there, and how long those that
+// are away come out as the settings change them.
 const panelPeek = 1500 * time.Millisecond
+
+// showStrips brings every floating strip out for a moment, as the settings
+// change how it looks. Called after the change is applied, it brings out the
+// strips of the displays as they are then.
+func (a *App) showStrips() {
+	for _, d := range a.displays {
+		if d.strip != nil {
+			d.strip.peek(panelPeek)
+		}
+	}
+}
 
 // showPanel shows the overview's panel on every strip for a moment, as the
 // settings size it, and puts it away after.
 func (a *App) showPanel() {
 	a.panelUntil = time.Now().Add(panelPeek)
+	a.showStrips()
 	a.redraw()
 	after(panelPeek+20*time.Millisecond, a.redraw)
 }

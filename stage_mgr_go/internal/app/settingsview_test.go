@@ -396,3 +396,69 @@ func TestSettingsEdgeOnly(t *testing.T) {
 		}
 	}
 }
+
+// Setting how the strip looks brings out one that is away, even one only the
+// screen's edge brings out, and leaves a fixed one as it is. The settings of
+// when it shows bring nothing out.
+func TestSettingsShowStrips(t *testing.T) {
+	sw, tt := settingsTester(t, 1)
+	tr := sw.a.tr()
+	s, _, _ := testStrip(t)
+	s.a = sw.a
+	s.visible = true // no window is behind the view to show
+	sw.a.displays = []*display{s.d}
+	away := func() { s.shown, s.holdUntil = false, time.Time{} }
+
+	// turn clicks the track of a slider, at a part of its length.
+	turn := func(i int, at float32) {
+		t.Helper()
+		var sliders []ui.Rect
+		for _, info := range tt.AccessAll() {
+			if info.Role == ui.RoleSlider {
+				sliders = append(sliders, info.Bounds)
+			}
+		}
+		old := sw.a.settings.Clone()
+		r := sliders[i]
+		tt.ClickAt(ui.Point{X: r.X + r.W*at, Y: r.Y + r.H/2})
+		tt.Frame()
+		if sw.a.settings.Equal(old) {
+			t.Fatalf("slider %d changed nothing", i)
+		}
+	}
+	// The pane's sliders from the top, after the width, which is applied
+	// only once it rests.
+	const spacing, tilt = 1, 4
+	away()
+	turn(tilt, 0.2)
+	if !s.holdUntil.IsZero() {
+		t.Fatal("held a fixed strip")
+	}
+	for _, label := range []string{tr.Floating, tr.EdgeOnly} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+	}
+	if s.shown {
+		t.Fatal("a setting of when the strip shows brought it out")
+	}
+	for i := spacing; i <= tilt; i++ {
+		away()
+		turn(i, 0.8)
+		if !s.shown {
+			t.Fatalf("slider %d did not bring the strip out", i)
+		}
+	}
+	if sw.a.settings.Tilt <= settings.DefaultTilt {
+		t.Fatalf("the last slider is not the tilt's: tilt %d", sw.a.settings.Tilt)
+	}
+	away()
+	if err := tt.Click(tr.MarkPrevious); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !s.shown {
+		t.Fatal("a switch of what the strip shows did not bring it out")
+	}
+}
