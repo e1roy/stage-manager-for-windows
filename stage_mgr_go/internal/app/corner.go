@@ -253,7 +253,7 @@ func newCornerHint(a *App) *cornerHint {
 // watchCorner shows the corner's mark as the pointer nears a hot corner,
 // and puts it away once the pointer leaves. Main thread, from the poll.
 func (a *App) watchCorner(cur winapi.Point, now time.Time) {
-	d, near := a.nearCorner(cur)
+	d, near := a.nearCorner(cur, now)
 	h := a.hint
 	if h == nil {
 		if d == nil {
@@ -268,7 +268,7 @@ func (a *App) watchCorner(cur winapi.Point, now time.Time) {
 // nearCorner returns the display whose hot corner the pointer is near, and
 // how near, if the taskbar is what shows there and leaves it empty: not a
 // window over it, an app in full screen or the Start button.
-func (a *App) nearCorner(cur winapi.Point) (*display, float32) {
+func (a *App) nearCorner(cur winapi.Point, now time.Time) (*display, float32) {
 	if !a.ready || a.quitting {
 		return nil, 0
 	}
@@ -282,7 +282,7 @@ func (a *App) nearCorner(cur winapi.Point) (*display, float32) {
 			// It comes and goes with the panel it joins. While the
 			// overview shows, the panel does not, and the button is
 			// there to close it, on its own.
-			near = d.strip.near
+			near = d.strip.panelNear(now)
 		}
 		if near == 0 {
 			continue
@@ -295,6 +295,15 @@ func (a *App) nearCorner(cur winapi.Point) (*display, float32) {
 		return d, near
 	}
 	return nil, 0
+}
+
+// panelNear is how far the strip's panel shows, 0 to 1: as the pointer nears
+// it, or in full while the settings size it.
+func (s *strip) panelNear(now time.Time) float32 {
+	if now.Before(s.a.panelUntil) {
+		return 1
+	}
+	return s.near
 }
 
 // showCorner shows a display's corner button for a moment, as the settings

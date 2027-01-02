@@ -733,6 +733,73 @@ func TestStripEdgeOnlyPoll(t *testing.T) {
 	}
 }
 
+// Out for the settings, the strip leaves the clicks over their window to it,
+// and goes in its time though the pointer is where a card is. Elsewhere on it
+// the pointer uses it as any strip.
+func TestStripPeekLeavesTheSettingsAlone(t *testing.T) {
+	s, _, _ := testStrip(t)
+	a, m := s.a, s.d.mon.Monitor
+	a.settings.Mode, a.settings.EdgeOnly, a.settings.StageList = settings.Floating, true, false
+	s.rect = s.rect.Offset(m.Left-s.rect.Left, 0)
+	card := func(i int) winapi.Point {
+		x, y := center(s.hits[i])
+		return winapi.Point{X: s.rect.Left + int32(x), Y: s.rect.Top + int32(y)}
+	}
+	// The settings window lies over the first card, not the second.
+	frame := winapi.Rect{Left: m.Left + 10, Top: m.Top, Right: m.Left + 800, Bottom: (card(0).Y + card(1).Y) / 2}
+	a.settingsUI = &settingsWindow{frame: func() winapi.Rect { return frame }}
+	away := func() {
+		s.visible, s.shown, s.preview = true, false, false
+		s.holdUntil, s.lastInside, s.clickThrough = time.Time{}, time.Time{}, false
+	}
+
+	away()
+	s.peek(panelPeek)
+	s.poll(card(0), s.holdUntil.Add(-time.Millisecond))
+	if !s.shown || !s.clickThrough {
+		t.Fatalf("over the settings window: out %v, lets clicks through %v", s.shown, s.clickThrough)
+	}
+	s.poll(card(0), s.holdUntil)
+	if s.shown {
+		t.Fatal("the pointer over the settings window keeps the strip out")
+	}
+	if !s.clickThrough {
+		t.Fatal("on its way out it takes the clicks")
+	}
+
+	away()
+	s.peek(panelPeek)
+	s.poll(card(1), s.holdUntil)
+	if !s.shown || s.clickThrough {
+		t.Fatalf("with the pointer on a card: out %v, lets clicks through %v", s.shown, s.clickThrough)
+	}
+	// Used once, it is there to use, over the settings window too.
+	s.poll(card(0), s.holdUntil.Add(time.Millisecond))
+	if s.clickThrough {
+		t.Fatal("a strip in use lets the clicks through")
+	}
+
+	// Made a fixed one meanwhile, it takes them as it always does.
+	away()
+	s.peek(panelPeek)
+	a.settings.Mode = settings.Fixed
+	s.clickThrough = true
+	s.poll(card(0), s.holdUntil.Add(-time.Millisecond))
+	if s.clickThrough {
+		t.Fatal("a fixed strip lets the clicks through")
+	}
+	a.settings.Mode = settings.Floating
+
+	// One that was out already is not there for the settings.
+	away()
+	s.shown = true
+	s.peek(panelPeek)
+	s.poll(card(0), s.holdUntil.Add(-time.Millisecond))
+	if s.clickThrough {
+		t.Fatal("a strip that was out lets the clicks through")
+	}
+}
+
 // A strip the settings bring out goes again by itself, each change giving it
 // its time anew and none cutting a longer stay short. A full-screen app
 // keeps it away.

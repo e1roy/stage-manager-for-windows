@@ -2,13 +2,16 @@ package app
 
 import (
 	"fmt"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/e1roy/stage_manager_for_windows/internal/catalog"
 	"github.com/e1roy/stage_manager_for_windows/internal/i18n"
 	"github.com/e1roy/stage_manager_for_windows/internal/settings"
 	"github.com/e1roy/stage_manager_for_windows/internal/update"
+	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -433,9 +436,17 @@ func TestSettingsShowStrips(t *testing.T) {
 	tr := sw.a.tr()
 	s, away := stripBehind(t, sw)
 	var rested func()
-	sw.later = func(_ time.Duration, fn func()) *time.Timer {
+	if sw.later == nil {
+		t.Fatal("the window has nothing to wait with")
+	}
+	var waits []*time.Timer
+	sw.later = func(d time.Duration, fn func()) *time.Timer {
+		if d < 100*time.Millisecond || d > 300*time.Millisecond {
+			t.Errorf("the slider rests %v", d)
+		}
 		rested = fn
-		return time.NewTimer(time.Hour)
+		waits = append(waits, time.NewTimer(time.Hour))
+		return waits[len(waits)-1]
 	}
 	// turn turns a slider, which has to change the setting that value reads.
 	turn := func(name string, i int, at float32, value func(settings.Settings) float64) {
@@ -500,6 +511,66 @@ func TestSettingsShowStrips(t *testing.T) {
 			t.Errorf("the %s: the strip is out %v, want %v", c.name, s.shown, c.shows)
 		}
 	}
+	// The width is applied once its slider rests, however often it moved.
+	turnSlider(t, tt, 0, 0.3)
+	turnSlider(t, tt, 0, 0.5)
+	if len(waits) != 3 {
+		t.Fatalf("the width was to be applied %d times, want 3", len(waits))
+	}
+	if waits[1].Stop() || !waits[2].Stop() {
+		t.Error("the width is applied while its slider still moves")
+	}
+}
+
+// TestShowStrips: the settings bring out the strip of every display that has
+// one, but where a full-screen app shows, though it is not in front, and
+// none before the app is ready or as it quits.
+func TestShowStrips(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	at := windowAt
+	t.Cleanup(func() { windowAt = at })
+	full := winapi.NewPane()
+	defer winapi.DestroyPane(full)
+	m := winapi.MonitorInfo(winapi.MonitorFromWindow(full)).Monitor
+	winapi.SetWindowPos(full, 0, m.Left, m.Top, m.W(), m.H(), winapi.SwpNoActivate)
+
+	s, _, _ := testStrip(t)
+	o, _, _ := testStrip(t)
+	a := s.a
+	a.cat = catalog.New()
+	o.a = a
+	o.rect = o.rect.Offset(5000, 0)
+	a.displays = []*display{s.d, newDisplay(winapi.Monitor{}), o.d}
+	a.settings.Mode = settings.Floating
+	windowAt = func(p winapi.Point) winapi.HWND {
+		if o.rect.Contains(p) {
+			return full
+		}
+		return 0
+	}
+	show := func() (bool, bool) {
+		for _, x := range []*strip{s, o} {
+			x.visible, x.shown, x.holdUntil = true, false, time.Time{}
+		}
+		a.showStrips()
+		return s.shown, o.shown
+	}
+	if one, other := show(); !one || other {
+		t.Errorf("out %v, and under the full-screen app %v", one, other)
+	}
+	a.settings.AutoHideSidebar = false
+	if one, other := show(); !one || !other {
+		t.Errorf("with auto-hide off, out %v and %v", one, other)
+	}
+	a.quitting = true
+	if one, other := show(); one || other {
+		t.Error("out as the app quits")
+	}
+	a.quitting, a.ready = false, false
+	if one, other := show(); one || other {
+		t.Error("out before the app is ready")
+	}
 }
 
 // Sizing the overview's panel brings out the strip it is at the bottom of;
@@ -519,6 +590,14 @@ func TestPanelSettingsShowStrips(t *testing.T) {
 		}
 		if want := name != "corner"; s.shown != want {
 			t.Errorf("the %s: the strip is out %v, want %v", name, s.shown, want)
+		}
+		// The corner button joined to the panel shows its part along with it.
+		now := time.Now()
+		if want := b2f(name != "corner"); i == 0 && s.panelNear(now) != want {
+			t.Errorf("the %s: the panel shows %v, want %v", name, s.panelNear(now), want)
+		}
+		if s.panelNear(now.Add(2*panelPeek)) != 0 {
+			t.Errorf("the %s: the panel stays", name)
 		}
 	}
 }

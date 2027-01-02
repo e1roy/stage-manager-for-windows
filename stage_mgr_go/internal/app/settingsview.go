@@ -59,6 +59,8 @@ type settingsWindow struct {
 	// later runs what waits for a slider to rest: after, which needs the
 	// main loop tests have not.
 	later func(time.Duration, func()) *time.Timer
+	// frame is where the window shows on the screen, empty while it does not.
+	frame func() winapi.Rect
 
 	login *ui.Signal[bool]
 	icon0 *ui.Bitmap
@@ -115,11 +117,29 @@ func (a *App) openSettings() {
 func newSettingsWindow(a *App) *settingsWindow {
 	sw := &settingsWindow{a: a, tab: ui.NewSignal(0), tick: ui.NewSignal(uint64(0)), news: ui.NewSignal(uint64(0)),
 		mirrors: map[any]mirrored{}, save: a.applySettings, recordKey: a.recordKey, keyFree: a.keyFree, later: after, login: ui.NewSignal(false)}
+	sw.frame = sw.onScreen
 	sw.load()
 	if a.trayIcon != nil {
 		sw.icon0, _ = ui.DecodeBitmap(a.trayIcon)
 	}
 	return sw
+}
+
+func (sw *settingsWindow) onScreen() winapi.Rect {
+	if sw.win == nil {
+		return winapi.Rect{}
+	}
+	h := winapi.HWND(sw.win.NativeHandle())
+	if !winapi.IsWindowVisible(h) || winapi.IsIconic(h) {
+		return winapi.Rect{}
+	}
+	return winapi.FrameBounds(h)
+}
+
+// overSettings reports whether a point of the screen is in the settings
+// window.
+func (a *App) overSettings(p winapi.Point) bool {
+	return a.settingsUI != nil && a.settingsUI.frame().Contains(p)
 }
 
 // load takes a copy of the settings, as they changed elsewhere, and shows

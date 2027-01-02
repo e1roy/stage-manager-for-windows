@@ -77,6 +77,31 @@ func TestFrostImage(t *testing.T) {
 }
 
 // A large button blurs in well under a frame.
+// TestGlassKeepsTheCopyOnItsWay: the blur changed while the screen is still
+// copied, the copy is blurred as the settings say then, not thrown away.
+func TestGlassKeepsTheCopyOnItsWay(t *testing.T) {
+	s, _, _ := testStrip(t)
+	raw := image.NewRGBA(image.Rect(0, 0, 40, 40))
+	at := image.Rect(10, 10, 30, 30)
+	s.glass.copying, s.glass.seq = true, 1
+	s.a.settings.PanelBlur++
+	s.reblur()
+	if s.glass.seq != 1 {
+		t.Fatal("the copy on its way is thrown away")
+	}
+	s.copied(raw, at, raw, s.a.settings.PanelBlur-1)
+	if s.glass.raw != raw || s.glass.at != at || s.glass.copying {
+		t.Fatal("the copy did not come in")
+	}
+	if s.glass.seq != 2 || s.glass.bmp != nil {
+		t.Error("it shows blurred as it was asked for, not as the settings say now")
+	}
+	s.copied(raw, at, raw, s.a.settings.PanelBlur)
+	if s.glass.bmp == nil {
+		t.Error("blurred as the settings say, it does not show")
+	}
+}
+
 func BenchmarkFrostImage(b *testing.B) {
 	img := image.NewRGBA(image.Rect(0, 0, 600, 400))
 	for i := range img.Pix {

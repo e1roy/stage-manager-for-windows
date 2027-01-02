@@ -35,6 +35,23 @@ func (a *App) updateAutoHide() {
 	}
 }
 
+// windowAt is Windows' own, for tests to stand in for.
+var windowAt = winapi.WindowFromPoint
+
+// keptAway reports whether the window that shows where strip s comes out
+// would have auto-hide keep it away, were the user in it.
+func (a *App) keptAway(s *strip) bool {
+	if !a.settings.AutoHideSidebar {
+		return false
+	}
+	r := s.cardBand()
+	if r.Empty() {
+		r = s.rect
+	}
+	h := windowAt(winapi.Point{X: (r.Left + r.Right) / 2, Y: (r.Top + r.Bottom) / 2})
+	return h != 0 && a.hidesSidebar(h)
+}
+
 // hidesSidebar reports whether a window is an exception's over the cards of
 // its display's strip, or a full-screen app's. An exception beside the cards
 // is in nobody's way, and hiding them for it would leave no way to the strip

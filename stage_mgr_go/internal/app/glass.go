@@ -28,6 +28,8 @@ type glass struct {
 	bmp *ui.Bitmap
 	// seq counts the copies and blurs asked for: only the last is kept.
 	seq int
+	// copying is set until the copy asked for is in.
+	copying bool
 }
 
 // panelFill is the color of the overview's panel, at rest and under the
@@ -67,6 +69,7 @@ func (s *strip) frost(r winapi.Rect) {
 	c := winapi.Rect{Left: max(r.Left-m, mon.Left), Top: max(r.Top-m, mon.Top), Right: min(r.Right+m, mon.Right), Bottom: min(r.Bottom+m, mon.Bottom)}
 	at := image.Rect(int(r.Left-c.Left), int(r.Top-c.Top), int(r.Right-c.Left), int(r.Bottom-c.Top))
 	s.glass.seq++
+	s.glass.copying = true
 	seq := s.glass.seq
 	go func() {
 		t0 := time.Now()
@@ -85,17 +88,27 @@ func (s *strip) frost(r winapi.Rect) {
 				return
 			}
 			debugf("glass %s: %v at %+v, sigma %.1f, %v", s.d.mon.Device, c, at, sigma, took)
-			s.glass.raw, s.glass.at = raw, at
-			s.glass.bmp = nil
-			if img != nil {
-				s.glass.bmp = ui.NewBitmap(img)
-			}
-			s.redrawFront()
-			if h := s.joint(); h != nil {
-				h.redraw()
-			}
+			s.copied(raw, at, img, blur)
 		})
 	}()
+}
+
+// copied takes in the copy of the screen asked for, and img, what of it
+// shows, blurred by blur: again if the settings changed that meanwhile.
+func (s *strip) copied(raw *image.RGBA, at image.Rectangle, img *image.RGBA, blur float64) {
+	s.glass.copying = false
+	s.glass.raw, s.glass.at, s.glass.bmp = raw, at, nil
+	if img != nil && s.a.settings.PanelBlur != blur {
+		s.reblur()
+		return
+	}
+	if img != nil {
+		s.glass.bmp = ui.NewBitmap(img)
+	}
+	s.redrawFront()
+	if h := s.joint(); h != nil {
+		h.redraw()
+	}
 }
 
 // buttonScreen is where the overview's button at r, in DIPs of the strip,
@@ -109,8 +122,13 @@ func (s *strip) buttonScreen(r ui.Rect) winapi.Rect {
 	return b
 }
 
-// reblur blurs the copy it has again, as the settings change the blur.
+// reblur blurs the copy it has again, as the settings change the blur. One
+// still to come is blurred as they say then (copied): dropped for this, it
+// would leave the panel without, as none is taken while the panel shows.
 func (s *strip) reblur() {
+	if s.glass.copying {
+		return
+	}
 	s.glass.seq++
 	seq, raw, at := s.glass.seq, s.glass.raw, s.glass.at
 	blur := s.a.settings.PanelBlur

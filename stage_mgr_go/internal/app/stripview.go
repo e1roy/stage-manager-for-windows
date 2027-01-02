@@ -552,11 +552,16 @@ const panelPeek = 1500 * time.Millisecond
 
 // showStrips brings every floating strip out for a moment, as the settings
 // change how it looks. Called after the change is applied, it brings out the
-// strips of the displays as they are then.
+// strips of the displays as they are then, but for those a full-screen app or
+// an exception keeps away: auto-hide goes by the foreground, which the
+// settings window has.
 func (a *App) showStrips() {
+	if !a.ready || a.quitting {
+		return
+	}
 	for _, d := range a.displays {
-		if d.strip != nil {
-			d.strip.peek(panelPeek)
+		if s := d.strip; s != nil && (s.shown || !a.keptAway(s)) {
+			s.peek(panelPeek)
 		}
 	}
 }

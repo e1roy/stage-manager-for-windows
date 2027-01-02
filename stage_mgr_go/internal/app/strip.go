@@ -58,6 +58,9 @@ type strip struct {
 	lastBar      time.Time
 	wasInside    bool
 	edgeSince    time.Time // when the pointer came to the strip's edge
+	// preview is set while a strip that was away is out for the settings to
+	// show what they change (peek), until the pointer comes to it.
+	preview bool
 	hits         []ui.Rect // the cards, in DIPs of the window, as last drawn
 	files        fileDrag  // files dragged over it from another app
 	footerHit    ui.Rect   // the band the overview's button shows in, likewise
@@ -241,11 +244,18 @@ func (s *strip) message(msg uint32, wParam, lParam uintptr) (uintptr, bool) {
 // wherever no card is. While the overview shows the display's windows, the
 // strip under it takes nothing.
 func (s *strip) poll(cur winapi.Point, now time.Time) {
-	inside := s.visible && !s.d.inOverview && s.rect.Contains(cur) && s.over(cur)
+	// Out for the settings, it may lie over their window: the pointer there
+	// is at a slider, not at the cards, which would take the next click and
+	// keep the strip out.
+	aside := s.preview && s.a.settings.Mode == settings.Floating && s.a.overSettings(cur)
+	inside := s.visible && !s.d.inOverview && !aside && s.rect.Contains(cur) && s.over(cur)
 	// The list of the stage's windows takes the pointer as the cards do,
 	// but brings no switch: its windows are on the stage already, and are
 	// left undisturbed by captures.
-	onList := s.visible && !s.d.inOverview && s.rect.Contains(cur) && s.overLineup(cur)
+	onList := s.visible && !s.d.inOverview && !aside && s.rect.Contains(cur) && s.overLineup(cur)
+	if inside || onList {
+		s.preview = false
+	}
 	if inside && !s.wasInside && s.a.cardDrag == nil && !s.a.busy() {
 		// The pointer reached the cards: a switch may follow, so the
 		// windows on the stage get fresh stills to fly with now. Not while
@@ -280,7 +290,7 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 			// matters to a strip as quick to leave as an edge-only one.
 			// A window dragged over a strip that is out keeps it out,
 			// for the window to be dropped in.
-			between := s.shown && s.edgeOnly() && s.cardBand().Contains(cur)
+			between := s.shown && !aside && s.edgeOnly() && s.cardBand().Contains(cur)
 			if inside || onList || between || s.shown && s.a.drag != nil && s.rect.Contains(cur) {
 				s.lastInside = now
 			}
@@ -300,7 +310,7 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 		// whatever its speed.
 		if !s.shown && s.visible && s.away {
 			s.win.Hide()
-			s.visible = false
+			s.visible, s.preview = false, false
 		}
 	}
 	// A press that began on a card keeps the window taking the pointer
@@ -317,7 +327,7 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 	// window below, leaving the card unpressed and so impossible to drag.
 	// While the overview shows, it takes nothing, as the cards it shows do
 	// not: the overview's window is what the pointer is on.
-	band := s.visible && s.shown && !s.d.inOverview && s.rect.Contains(cur)
+	band := s.visible && s.shown && !s.d.inOverview && !aside && s.rect.Contains(cur)
 	s.setClickThrough(!(band || inside || onList || s.dragging || s.holding) || now.Before(s.asideUntil))
 	s.setJoined(s.a.joinable(s.d, now))
 	s.approach(cur)
@@ -443,7 +453,11 @@ func (s *strip) peek(d time.Duration) {
 	if until := time.Now().Add(d); until.After(s.holdUntil) {
 		s.holdUntil = until
 	}
+	s.preview = s.preview || !s.shown
 	s.setShown(true)
+	// Before it draws: the panel's glass is taken in the first frame, for
+	// the button the panel makes with the corner's.
+	s.setJoined(s.a.joinable(s.d, time.Now()))
 }
 
 func (s *strip) setClickThrough(v bool) {
