@@ -233,7 +233,10 @@ type flight struct {
 	square       float32           // how square its real window's corners are (squareness)
 	app          *appshadow.Shadow // the shadow its app draws, if known
 	own          *ownShadow        // that shadow live, if it draws one not known
-	live         *liveWindow       // the window itself, over its still; nil if only that flies
+	// live is the window itself, which takes over from its still on the way,
+	// where span says; nil if only the still flies.
+	live *liveWindow
+	span liveSpan
 }
 
 // badge is an app's icon on a card that flights land in, in screen pixels.
@@ -419,9 +422,10 @@ func (t *trip) progress(fl *flight, now time.Time) float64 {
 }
 
 // aloft is where a flight stopped mid-way shows, how fast it goes, the
-// shadow it casts and how opaque it is.
+// shadow it casts and how opaque it is, and its liveSpan.
 type aloft struct {
 	at    pose
+	span  liveSpan
 	vel   pose
 	arc   arc // the one it was on, from where it is
 	shade shade
@@ -448,7 +452,8 @@ func (f *flight) velocity(g glide) pose {
 // that lets every click through. It shows the flights while a switch runs,
 // and the windows of a card dragged out of the strip, which the strip's own
 // window could not show beyond its edge. A bare window right under it,
-// uhwnd, shows the shadows apps draw in windows of their own.
+// uhwnd, shows the shadows apps draw in windows of their own, and the windows
+// themselves while they fly live (liveWindow).
 type layer struct {
 	win     *mygo.Window
 	v       *surface
@@ -790,8 +795,10 @@ func (f *flights) run(d *display, departing, arriving []catalog.Window, from map
 			fl.to, fl.toOp = f.collapse(d, fl.from), 0
 		}
 		fl.toShade = cardShadeAt(fl.to)
+		fl.span = f.liveSpan(fl.to.h, float64(w.Frame.H()))
 		if a, ok := air[w.HWND]; ok {
 			// Turned back on its way home: its real window is long gone.
+			fl.span = a.span
 			fl.from, fl.vel, fl.shade, fl.fromOp, fl.holdsShadow, fl.turned = a.at, a.vel, a.shade, a.op, false, true
 			fl.arc = a.arc
 		}
@@ -826,21 +833,24 @@ func (f *flights) run(d *display, departing, arriving []catalog.Window, from map
 		if pic == nil {
 			continue
 		}
-		fl := flight{still: pic, hwnd: w.HWND, from: start, to: home, shade: cardShadeAt(start), lands: true, casts: castsShadow(w.HWND), app: appShadow(w), border: float64(winapi.FrameBorder(w.HWND)), square: squareness(w.HWND), fromOp: 1, toOp: 1}
+		fl := flight{still: pic, hwnd: w.HWND, from: start, to: home, shade: cardShadeAt(start), lands: true, casts: castsShadow(w.HWND), app: appShadow(w), border: float64(winapi.FrameBorder(w.HWND)), square: squareness(w.HWND), fromOp: 1, toOp: 1, span: f.liveSpan(start.h, home.h)}
 		if a, aloft := air[w.HWND]; aloft {
 			// Turned back on its way into its card.
+			fl.span = a.span
 			fl.from, fl.vel, fl.shade, fl.fromOp, fl.turned = a.at, a.vel, a.shade, a.op, true
 			fl.arc = a.arc
 		} else if !ok {
 			// Not in a card: it grows in place.
 			fl.from = pose{x: home.x + home.w*0.03, y: home.y + home.h*0.03, w: home.w * 0.94, h: home.h * 0.94}
 			fl.shade, fl.fromOp, fl.fadeIn = fl.toward(fg), 0, true
+			fl.span = f.liveSpan(f.collapse(d, home).h, home.h)
 		}
 		list = append(list, fl)
 	}
 	if len(list) == 0 || mygo.Theme.Preferences().ReduceMotion {
 		d.dropPoses = nil
 		f.endDrag(d, 0)
+		f.ground(d)
 		takeOff()
 		land(func() {})
 		done()
@@ -861,29 +871,12 @@ func (f *flights) run(d *display, departing, arriving []catalog.Window, from map
 	gone := l.takeLive()
 	l.release()
 	sw.lap("order layer")
-	for i := range list {
-		// Without a shadow from DWM, a window may have one its app draws.
-		if fl := &list[i]; !fl.casts && fl.app == nil {
-			fl.own = newOwnShadow(l.uhwnd, fl.hwnd)
-		}
-	}
-	sw.lap("app shadows")
-	// DWM draws them over all the layer draws, which a hole cannot clip.
-	if f.a.settings.LiveFlights && hole == 0 {
-		for i := range list {
-			fl := &list[i]
-			if f.a.media.still(fl.hwnd) == nil {
-				continue // its icon flies
-			}
-			if fl.live = newLiveWindow(l.hwnd, fl.hwnd); fl.turned {
-				fl.live.show(l.rect, fl.from, float64(fl.fromOp*liveShare(fl.from.h, l.scale)))
-			}
-		}
-	}
+	// Live not with a hole, which cannot clip what DWM draws.
+	l.enliven(list, f.a.settings.LiveFlights && hole == 0, func(h winapi.HWND) bool { return f.a.media.still(h) != nil })
 	for _, w := range gone {
 		w.release()
 	}
-	sw.lap("live windows")
+	sw.lap("app shadows, live windows")
 	defer sw.report("flights: setting off")
 	t := newTrip(list, f.a.flightSpan(), now)
 	if debugOn {
@@ -952,12 +945,7 @@ func (f *flights) run(d *display, departing, arriving []catalog.Window, from map
 		}
 		l.v.redraw()
 		stop()
-		if l.trip == t {
-			// Nothing flew on.
-			l.release()
-			l.trip, l.list = nil, nil
-			f.hideLater(l)
-		}
+		f.handedOver(d)
 	}
 	touchDown := func() {
 		// The cards cast their own shadows from the frame they arrive in, so
@@ -1078,6 +1066,38 @@ func (f *flights) run(d *display, departing, arriving []catalog.Window, from map
 	})
 }
 
+// liveSpan is the span of a window card pixels tall in its card and stage
+// pixels on the stage, none with the setting off.
+func (f *flights) liveSpan(card, stage float64) liveSpan {
+	if !f.a.settings.LiveFlights {
+		return liveSpan{}
+	}
+	return liveSpanOf(card, stage)
+}
+
+// handedOver ends the stopped switch of display d, unless another is there to
+// fly its flights on. That one may wait for its stills first (media.depart):
+// until it sets off they stay in the air, as they would vanish otherwise, and
+// it would find their windows off the desktop to start from.
+func (f *flights) handedOver(d *display) {
+	if !f.a.switching(d) {
+		f.ground(d)
+	}
+}
+
+// ground takes the flights of display d's stopped switch away, should they
+// still be there: nothing flies them on.
+func (f *flights) ground(d *display) {
+	l := f.layers[d.mon.Device]
+	if l == nil || l.trip == nil || l.trip.phase != tripStopped {
+		return
+	}
+	l.release()
+	l.trip, l.list = nil, nil
+	l.v.redraw()
+	f.hideLater(l)
+}
+
 // drop destroys the layer of a display that is gone. Its windows would
 // otherwise stay for the rest of the run, two whole-display windows more
 // with every replug that names the display anew. A trip still on it ends
@@ -1124,7 +1144,7 @@ func (f *flights) airborne(d *display, now time.Time) map[winapi.HWND]aloft {
 		e := g.eased(!fl.turned)
 		way := fl.arc
 		way.from, way.vel = fl.arc.grown(g)
-		out[fl.hwnd] = aloft{at: fl.at(g), vel: fl.velocity(g), arc: way, shade: lerpShade(fl.shade, fl.toward(fg), float32(e)), op: fl.opacity(p, e)}
+		out[fl.hwnd] = aloft{at: fl.at(g), span: fl.span, vel: fl.velocity(g), arc: way, shade: lerpShade(fl.shade, fl.toward(fg), float32(e)), op: fl.opacity(p, e)}
 	}
 	return out
 }
@@ -1318,10 +1338,9 @@ func (l *layer) paint() {
 	for _, f := range l.drag {
 		l.draw(f.still, f.from, 1, cardShade(float32(f.from.h/l.scale)), 0, 0, false, 0, 0)
 	}
-	if l.veil != nil {
-		l.drawVeil(now)
-	}
+	l.fadeVeil(now)
 	if len(l.list) == 0 || l.trip == nil {
+		l.drawVeil(now, nil)
 		return
 	}
 	t := l.trip
@@ -1367,9 +1386,12 @@ func (l *layer) paint() {
 		square float32
 		edge   float32
 		line   bool
-		live   bool // the window itself shows in its place
+		pic    float32 // how opaque its still is, of op
+		live   float32 // how much of it DWM draws (flight.shown)
 	}
 	stills := make([]still, len(l.list))
+	// Where the live windows are, for what is behind them to stay out of.
+	lives := make([]cover, len(l.list))
 	for i := range l.list {
 		f := &l.list[i]
 		q := t.progress(f, now)
@@ -1407,19 +1429,47 @@ func (l *layer) paint() {
 			}
 			f.own.show(l.rect, at, near*float64(op))
 		}
-		share := liveShare(at.h, l.scale)
-		f.live.show(l.rect, at, float64(op*share))
-		stills[i] = still{at, op, sh, look.square, edge, casting, f.live != nil && share >= 1}
+		at, pic, under, live := f.shown(at, op)
+		// A cut keeps the layer out of the line around a real window, but
+		// not DWM.
+		f.live.show(l.rect, at, under, !t.phase.down() && (t.phase.flown() || !f.holdsShadow))
+		if live > 0 {
+			lives[i] = cover{rectOf(at), op}
+		}
+		stills[i] = still{at, op, sh, look.square, edge, casting, pic, live}
+	}
+	// The veil a window leaves under is behind it too. The one it lands under
+	// goes around it, over the line around the window.
+	if t.phase.flown() && !t.landing {
+		l.drawVeil(now, lives)
+	} else {
+		l.drawVeil(now, nil)
+	}
+	// one draws the i-th flight, op of it, in an element at ox and oy.
+	one := func(i int, op, ox, oy float32) {
+		s, pic := stills[i], l.list[i].still
+		s.op, s.pic = s.op*op, s.pic*op
+		if s.live == 0 {
+			l.draw(pic, s.at, s.op, s.sh, s.square, s.edge, s.line, ox, oy)
+			return
+		}
+		// Its shadow does not fade with its still, and the line around it is
+		// in the live picture.
+		l.draw(nil, s.at, s.op, s.sh, s.square, s.edge, false, ox, oy)
+		if s.pic > 0 {
+			l.draw(pic, s.at, s.pic, shade{}, s.square, s.edge, false, ox, oy)
+		}
 	}
 	if !cut {
 		for i, s := range stills {
-			pic := l.list[i].still
-			if s.live {
-				// Not even under it: as the real window takes over, the still
-				// would show for the frame between DWM's and the layer's.
-				pic = nil
+			pieces := l.uncovered(s.at, lives[i+1:])
+			if pieces == nil {
+				one(i, 1, 0, 0)
+				continue
 			}
-			l.draw(pic, s.at, s.op, s.sh, s.square, s.edge, s.line, 0, 0)
+			for _, p := range pieces {
+				ui.Box().Style(posRect(p.at), style.Overflow(style.Clip)).Children(func() { one(i, p.op, p.at.X, p.at.Y) })
+			}
 		}
 	} else {
 		// The flights show in the bands around the hole, each clipping
@@ -1525,7 +1575,8 @@ func (l *layer) draw(still *ui.Bitmap, at pose, op float32, sh shade, square, ed
 // gives way to the other. With line, the line is drawn too; else the real
 // one shows through.
 //
-// Without a still, only the shadow is drawn: DWM shows the window there.
+// Without a still, only the shadow is drawn: DWM shows the window there, the
+// line around it included.
 func drawStill(still *ui.Bitmap, r ui.Rect, radius float32, sh shade, edge float32, line bool, turned style.Attr) {
 	if still == nil {
 		ui.Box().Style(posRect(r), style.Radius(radius), sh.shadow(), turned)

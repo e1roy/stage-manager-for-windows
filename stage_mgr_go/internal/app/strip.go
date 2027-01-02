@@ -276,10 +276,10 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 			}
 		} else {
 			s.edgeSince = time.Time{}
-			// A window dragged over a strip that is out keeps it out,
-			// for the window to be dropped in.
 			// Between two cards the pointer is still at them, which
 			// matters to a strip as quick to leave as an edge-only one.
+			// A window dragged over a strip that is out keeps it out,
+			// for the window to be dropped in.
 			between := s.shown && s.edgeOnly() && s.cardBand().Contains(cur)
 			if inside || onList || between || s.shown && s.a.drag != nil && s.rect.Contains(cur) {
 				s.lastInside = now
@@ -418,10 +418,13 @@ func (s *strip) restsOut() bool {
 
 // holdOpen has the strip out for d, for windows to be seen landing in it. One
 // that only the screen's edge brings out stays hidden if it is: a switch made
-// elsewhere, with Alt+Tab say, would bring it out unasked. The windows fade
-// where they are then, as they do where there is no strip.
+// elsewhere, with Alt+Tab say, would bring it out unasked. The windows shrink
+// away to the middle of its edge then, as where there is no strip
+// (flights.collapse). One still on its way out turns back: the windows fly
+// into its cards for as long as its window shows (flights.cardPoses), and
+// would vanish as they land in it gone.
 func (s *strip) holdOpen(d time.Duration) {
-	if s.edgeOnly() && !s.shown {
+	if s.edgeOnly() && !s.shown && !s.visible {
 		return
 	}
 	now := time.Now()

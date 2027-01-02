@@ -369,6 +369,12 @@ func TestMarksPreviousStage(t *testing.T) {
 	if s.previous != "notes" {
 		t.Fatalf("marked %q, want notes", s.previous)
 	}
+	// Minimized, the stage does not come back by itself, but it was the last.
+	(&switchRequest{d: s.d, next: []string{"code"}, minimized: true}).commit(now)
+	frame(tt)
+	if s.previous != "mail" {
+		t.Fatalf("marked %q after a minimize, want mail", s.previous)
+	}
 	s.a.settings.MarkPrevious = false
 	frame(tt)
 	if s.previous != "" {
@@ -653,11 +659,18 @@ func TestStripEdgeOnly(t *testing.T) {
 	}
 
 	s.setShown(false)
+	s.visible = false
 	s.holdOpen(time.Second)
 	if s.shown || !s.holdUntil.IsZero() || !s.lastInside.IsZero() {
 		t.Fatal("a switch brought the strip out")
 	}
-	s.setShown(true)
+	// Sliding out, its window still shows, and the windows fly into it.
+	s.visible = true
+	s.holdOpen(time.Second)
+	if !s.shown {
+		t.Fatal("a strip on its way out went, with windows flying into it")
+	}
+	s.holdUntil = time.Time{}
 	s.holdOpen(time.Second)
 	if !s.shown || s.holdUntil.IsZero() {
 		t.Fatal("a strip that is out does not stay for the windows to land")
@@ -702,6 +715,14 @@ func TestStripEdgeOnlyPoll(t *testing.T) {
 	if !s.shown {
 		t.Fatal("went with the pointer between two cards")
 	}
+	// One that comes out by itself takes the pointer there as gone.
+	s.a.settings.EdgeOnly, s.d.covered = false, true
+	was := s.lastInside
+	s.poll(gap, now.Add(time.Millisecond))
+	if s.lastInside != was {
+		t.Fatal("the pointer between two cards keeps any floating strip out")
+	}
+	s.a.settings.EdgeOnly, s.d.covered = true, false
 	s.poll(away, now.Add(edgeHide-time.Millisecond))
 	if !s.shown {
 		t.Fatal("went before its time")

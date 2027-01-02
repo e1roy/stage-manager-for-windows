@@ -41,6 +41,11 @@ func (a *App) take(h hold, r *switchRequest) {
 	a.hold, a.running = h, r
 }
 
+// switching reports whether a switch of display d runs.
+func (a *App) switching(d *display) bool {
+	return a.hold == holdSwitch && a.running != nil && a.running.d == d
+}
+
 // letGo frees the stages once what held them, h, is over. One that never
 // held them lets go of nothing.
 func (a *App) letGo(h hold) {
@@ -139,6 +144,9 @@ func (a *App) start(r *switchRequest) {
 		if activate && focus != 0 {
 			winapi.Activate(focus)
 		}
+		if r.desk {
+			a.deskTakes(r.from, nil)
+		}
 		a.refresh()
 		return
 	}
@@ -179,6 +187,7 @@ func (a *App) start(r *switchRequest) {
 			// stills were taken: its windows went home with it, and this
 			// switch would park them again.
 			debugf("switch: %s gone while capturing", d.mon.Device)
+			a.flights.ground(d)
 			a.letGo(holdSwitch)
 			a.ended(d)
 			return
@@ -224,7 +233,7 @@ func (a *App) start(r *switchRequest) {
 		if hole != 0 {
 			front = hole
 		}
-		h := handover{a: a, d: d, departing: departing, arriving: arriving, focus: focus, activate: activate, front: front, homes: r.homes}
+		h := handover{a: a, d: d, departing: departing, arriving: arriving, focus: focus, activate: activate, front: front, homes: r.homes, desk: r.desk, from: r.from}
 		a.flights.run(d, departing, arriving, from, followed, below, hole, h.takeOff, h.land, h.stop, h.done)
 		sw.lap("flights")
 	})
@@ -257,6 +266,9 @@ type handover struct {
 	front               winapi.HWND // the window the others stay under
 	// homes is the request's (switchRequest.homes); those taken off go.
 	homes map[winapi.HWND]winapi.Rect
+	// desk and from are the request's (switchRequest.desk).
+	desk bool
+	from winapi.HWND
 }
 
 // takeOff runs once the flights cover the windows: the leaving windows go,
@@ -276,6 +288,9 @@ func (h *handover) takeOff() {
 			h.a.park.Rehome(w.HWND, r)
 			delete(h.homes, w.HWND)
 		}
+	}
+	if h.desk {
+		h.a.deskTakes(h.from, h.departing)
 	}
 	if h.activate && h.focus != 0 && !winapi.IsIconic(h.focus) {
 		h.early = true
@@ -371,6 +386,10 @@ type switchRequest struct {
 	// back to: two windows minimized in turn would bring each other back
 	// for good, and never show the desktop.
 	minimized bool
+	// desk is set for a switch that leaves the user on the desktop, and from
+	// is the window in the foreground as it was asked for (deskTakes).
+	desk bool
+	from winapi.HWND
 	// picked is set for a switch asked for by a click on a card (pick):
 	// once it commits, a click on that card takes the user back (backTo).
 	picked bool
@@ -546,7 +565,7 @@ func (a *App) backTo(d *display, now time.Time) *set {
 	if back <= 0 || d.pickedAt.IsZero() || now.Sub(d.pickedAt) >= back || !slices.Equal(d.model.Stage(), d.picked) {
 		return nil
 	}
-	prev := d.model.Previous()
+	prev := d.model.LastLeft()
 	if len(prev) == 0 {
 		return nil
 	}

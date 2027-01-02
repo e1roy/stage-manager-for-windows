@@ -1157,14 +1157,14 @@ var cardCloseRest = style.RGBA(60, 60, 66, 0.6)
 
 // previousStage returns the first app of the set the stage last left, as
 // its card is marked (settings.MarkPrevious), or "" for none. Any way off
-// the stage counts, a click on a card, Alt+Tab, the taskbar or the
-// wallpaper: whichever way the user went off on a detour, the mark shows
+// the stage counts, a click on a card, Alt+Tab, the taskbar, the wallpaper or
+// a minimize: whichever way the user went off on a detour, the mark shows
 // the way back.
 func (s *strip) previousStage() string {
 	if !s.a.settings.MarkPrevious {
 		return ""
 	}
-	if prev := s.d.model.Previous(); len(prev) > 0 {
+	if prev := s.d.model.LastLeft(); len(prev) > 0 {
 		return prev[0]
 	}
 	return ""

@@ -178,8 +178,8 @@ type Settings struct {
 	// unless turned off, settings from before it included.
 	LightFlights bool `json:"lightFlights"`
 	// LiveFlights has DWM show the real window in flight, as Alt+Tab shows
-	// it, from where its card's still would begin to blur. Flights then
-	// need no still larger than a card's, whatever Quality says.
+	// it, from where its still would begin to blur. Quality still goes for
+	// the overview, and for flights DWM cannot show.
 	LiveFlights bool `json:"liveFlights"`
 	// CheckUpdates asks GitHub now and then for a newer release, which a
 	// red dot on the tray icon and on the about pane tells. It is on

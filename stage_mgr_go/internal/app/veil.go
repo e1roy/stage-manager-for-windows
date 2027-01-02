@@ -248,20 +248,43 @@ func (f *flights) leavingVeil(d *display, around []winapi.Ring, fn func(*veil)) 
 	}
 }
 
-// drawVeil shows the layer's veil, under the flights.
-func (l *layer) drawVeil(now time.Time) {
+// fadeVeil takes the layer's veil away once it faded, and has it drawn again
+// while it does.
+func (l *layer) fadeVeil(now time.Time) {
+	switch {
+	case l.veil == nil:
+	case l.veil.opacity(now) <= 0:
+		l.veil = nil
+	case !l.veil.fades.IsZero():
+		l.v.redraw()
+	}
+}
+
+// drawVeil shows the layer's veil, if it has one, under the flights and out
+// of lives, the live windows, which DWM draws under the layer.
+func (l *layer) drawVeil(now time.Time, lives []cover) {
 	op := l.veil.opacity(now)
 	if op <= 0 {
-		l.veil = nil
 		return
 	}
-	for _, b := range l.veil.bands {
-		ui.Image(b.bmp).Fit(ui.FillBox).Style(pos(
-			float32(float64(b.at.Left-l.rect.Left)/l.scale), float32(float64(b.at.Top-l.rect.Top)/l.scale),
-			float32(float64(b.at.W())/l.scale), float32(float64(b.at.H())/l.scale)), style.Opacity(op))
+	var holes []ui.Rect
+	for _, c := range lives {
+		if c.op > 0 {
+			holes = append(holes, l.inLayer(c.at))
+		}
 	}
-	if !l.veil.fades.IsZero() {
-		l.v.redraw()
+	for _, b := range l.veil.bands {
+		at := l.inLayer(b.at)
+		parts := outside(at, holes)
+		if len(parts) == 1 && parts[0] == at {
+			ui.Image(b.bmp).Fit(ui.FillBox).Style(posRect(at), style.Opacity(op))
+			continue
+		}
+		for _, p := range parts {
+			ui.Box().Style(posRect(p), style.Overflow(style.Clip)).Children(func() {
+				ui.Image(b.bmp).Fit(ui.FillBox).Style(pos(at.X-p.X, at.Y-p.Y, at.W, at.H), style.Opacity(op))
+			})
+		}
 	}
 }
 
