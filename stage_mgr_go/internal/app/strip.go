@@ -60,11 +60,11 @@ type strip struct {
 	edgeSince    time.Time // when the pointer came to the strip's edge
 	// preview is set while a strip that was away is out for the settings to
 	// show what they change (peek), until the pointer comes to it.
-	preview bool
-	hits         []ui.Rect // the cards, in DIPs of the window, as last drawn
-	files        fileDrag  // files dragged over it from another app
-	footerHit    ui.Rect   // the band the overview's button shows in, likewise
-	lineupHit    ui.Rect   // the list of the stage's windows, likewise
+	preview   bool
+	hits      []ui.Rect // the cards, in DIPs of the window, as last drawn
+	files     fileDrag  // files dragged over it from another app
+	footerHit ui.Rect   // the band the overview's button shows in, likewise
+	lineupHit ui.Rect   // the list of the stage's windows, likewise
 	// reveal is how far it has slid in or out, which the cards and the
 	// list slide with; viewSize is its window's size.
 	reveal   *ui.Animated
