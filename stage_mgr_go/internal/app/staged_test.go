@@ -596,6 +596,15 @@ func TestStagedCardGoesBack(t *testing.T) {
 		t.Fatalf("a click after a switch not from the card asked for %v", *got)
 	}
 
+	// The stage before was minimized: its card is outlined, and a click goes
+	// back to it all the same.
+	s, got, tt = staged(true)
+	s.d.model.Forget("notes")
+	click(s, tt)
+	if len(*got) != 1 || (*got)[0] != (request{actPick, "notes"}) {
+		t.Fatalf("a click after a minimize asked for %v", *got)
+	}
+
 	s, got, tt = staged(true)
 	s.a.settings.StagedBack = 0
 	click(s, tt)

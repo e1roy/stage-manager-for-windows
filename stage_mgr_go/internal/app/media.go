@@ -116,8 +116,8 @@ type media struct {
 	// light takes the stills windows fly with at the size they show in
 	// DIPs (settings.LightFlights).
 	light bool
-	// live has DWM show the windows in flight (settings.LiveFlights): no
-	// flight needs a still larger than its card's.
+	// live has DWM show the windows in flight (settings.LiveFlights): the
+	// pointer on a card needs no still at the size of its windows.
 	live bool
 }
 
@@ -142,9 +142,9 @@ func newMedia() *media {
 func (m *media) apply(s settings.Settings) {
 	q := s.Normalize().Quality
 	m.budget = flyBudgets[q]
-	m.live = s.LiveFlights
-	m.full = !m.live && (q == settings.Medium || q == settings.High)
+	m.full = q == settings.Medium || q == settings.High
 	m.light = s.LightFlights
+	m.live = s.LiveFlights
 	m.trim()
 }
 
@@ -179,11 +179,6 @@ func (m *media) preview(ws []catalog.Window) {
 			}
 		}
 		hs = append(hs, w.HWND)
-	}
-	if m.live {
-		// DWM has the windows at their size. Only a still that is missing is
-		// of use.
-		rested = nil
 	}
 	m.prepare(hs, rested, !m.live, 2*time.Second, nil)
 }
@@ -247,10 +242,6 @@ func (m *media) depart(leaving, wake []winapi.HWND, renew bool, renewed, done fu
 	if len(old) > 0 {
 		m.capture(old, false, time.Second, renewed)
 	}
-	if m.live {
-		// Their cards' stills will do.
-		wake = nil
-	}
 	m.prepare(need, wake, false, 150*time.Millisecond, func() {
 		debugf("switch: captured %d in %v, renewing %d", len(need), time.Since(t0), len(old))
 		done()
@@ -278,7 +269,7 @@ func (m *media) prepare(hs, wake []winapi.HWND, full bool, timeout time.Duration
 	}
 	// Read here: the goroutines must not touch the media.
 	full = full || m.full
-	light, live, shoot := m.light, m.live, m.shoot
+	light, shoot := m.light, m.shoot
 	// Some apps flash when asked to draw themselves: a capture nobody
 	// expected is worth seeing in the log.
 	if len(hs) > 0 {
@@ -295,11 +286,8 @@ func (m *media) prepare(hs, wake []winapi.HWND, full bool, timeout time.Duration
 			defer wg.Done()
 			m.sem <- struct{}{}
 			height := plainStillHeight
-			switch {
-			case full:
+			if full {
 				height = stillHeight(h, light)
-			case live:
-				height = cardStillHeight(winapi.MonitorInfo(winapi.MonitorFromWindow(h)).Scale())
 			}
 			img := shoot(h, height)
 			<-m.sem

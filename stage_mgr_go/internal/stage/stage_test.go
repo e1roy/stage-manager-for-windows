@@ -639,6 +639,31 @@ func TestForget(t *testing.T) {
 	if p, want := d.Previous(), []string{"code"}; !slices.Equal(p, want) {
 		t.Fatalf("previous %v, want %v", p, want)
 	}
+	// It is still what was on the stage last, under another name too.
+	if p, want := d.LastLeft(), []string{"mail"}; !slices.Equal(p, want) {
+		t.Fatalf("last left %v, want %v", p, want)
+	}
+	rename := func(from, to string) {
+		d.Rekey(func(a string) []string {
+			if a == from {
+				return []string{to}
+			}
+			return []string{a}
+		}, t0)
+	}
+	rename("mail", "mail#1")
+	if p, want := d.Previous(), []string{"code"}; !slices.Equal(p, want) {
+		t.Fatalf("previous %v once renamed, want %v", p, want)
+	}
+	rename("mail#1", "mail")
+	// Windows of an app that merge go by the one that left last.
+	merged := d
+	merged.Switch([]string{"mail#2"}, t0)
+	merged.Switch([]string{"code"}, t0)
+	merged.Rekey(func(a string) []string { return []string{strings.TrimSuffix(a, "#2")} }, t0)
+	if p, want := merged.Previous(), []string{"mail"}; !slices.Equal(p, want) {
+		t.Fatalf("previous %v once merged, want %v", p, want)
+	}
 	d.Switch([]string{"mail"}, t0)
 	d.Switch([]string{"code"}, t0)
 	if p, want := d.Previous(), []string{"mail"}; !slices.Equal(p, want) {

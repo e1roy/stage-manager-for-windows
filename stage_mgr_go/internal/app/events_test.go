@@ -1,6 +1,7 @@
 package app
 
 import (
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -172,6 +173,141 @@ func TestWantedExceptionKey(t *testing.T) {
 	a.settings.Displays, a.quitting = nil, true
 	if k := a.wantedExceptionKey(); k != "" {
 		t.Fatalf("quitting, %q", k)
+	}
+}
+
+// inFront has h in the foreground for the test, and counts how often the
+// desktop is given it.
+func inFront(t *testing.T, h *winapi.HWND) *int {
+	t.Helper()
+	fg, give, n := foregroundWindow, giveForeground, 0
+	t.Cleanup(func() { foregroundWindow, giveForeground = fg, give })
+	foregroundWindow = func() winapi.HWND { return *h }
+	giveForeground = func(to winapi.HWND) bool {
+		if to != winapi.ShellWindow() {
+			t.Errorf("the foreground goes to %x, not the desktop", to)
+		}
+		n++
+		return true
+	}
+	return &n
+}
+
+// hiddenPane is a hidden window of this process on the primary display, that
+// can be parked. Call it on a locked thread, and destroy it there.
+func hiddenPane(t *testing.T) winapi.HWND {
+	t.Helper()
+	h := winapi.NewPane()
+	if h == 0 {
+		t.Fatal("no window")
+	}
+	winapi.SetWindowPos(h, 0, 100, 100, 200, 100, winapi.SwpNoActivate)
+	return h
+}
+
+// TestDesktopTakesTheFocus: once a stage emptied, the desktop takes the
+// foreground from a window that went with it, or that Windows picked among
+// the parked ones, and from none the user went to meanwhile.
+func TestDesktopTakesTheFocus(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	a, d, _ := overviewApp(t)
+	left, strip, seen := hiddenPane(t), hiddenPane(t), hiddenPane(t)
+	for _, h := range []winapi.HWND{left, strip, seen} {
+		defer winapi.DestroyPane(h)
+	}
+	a.park.Park(strip)
+	fg := left
+	given := inFront(t, &fg)
+	for _, c := range []struct {
+		name     string
+		from, fg winapi.HWND // in front as the switch is asked for, and as it takes off
+		want     int
+	}{
+		{"in a window that goes", left, left, 1},
+		{"in one that came to the front just before", seen, left, 1},
+		{"in a parked one Windows picked", strip, strip, 1},
+		{"gone on to an app in the strip", left, strip, 0},
+		{"gone on to a window that stays", left, seen, 0},
+		{"in none", left, 0, 0},
+	} {
+		*given, fg = 0, c.from
+		r := toDesktop(d)
+		if len(r.next) != 0 || r.activate {
+			t.Fatalf("%s: a switch to %v, activating", c.name, r.next)
+		}
+		fg = c.fg
+		h := handover{a: a, d: d, departing: []catalog.Window{{HWND: left}}, desk: r.desk, from: r.from}
+		h.takeOff()
+		if !a.park.IsParked(left) {
+			t.Fatal("the window did not go")
+		}
+		if *given != c.want {
+			t.Errorf("%s: the desktop is given the foreground %d times, want %d", c.name, *given, c.want)
+		}
+	}
+	// A switch that is not to the desktop leaves the foreground alone.
+	*given, fg = 0, left
+	(&handover{a: a, d: d, departing: []catalog.Window{{HWND: left}}}).takeOff()
+	if *given != 0 {
+		t.Error("any switch gives the desktop the foreground")
+	}
+}
+
+// TestMinimizeAsksForTheRightSwitch: a minimize brings the stage before back
+// and the user into it, or leaves them on the desktop, and says that it is
+// one, so that the two do not bring each other back. Win+D leaves the user
+// on the desktop too. None follows the window Windows activated meanwhile.
+func TestMinimizeAsksForTheRightSwitch(t *testing.T) {
+	a, d, _ := overviewApp(t)
+	a.queued = map[*display]*switchRequest{}
+	fg := hEditor
+	inFront(t, &fg)
+	a.take(holdOverview, nil) // what is asked for waits, to be looked at
+	a.fg.h = hMail
+	a.minimizeTo(d, []string{"mail"})
+	if r := a.queued[d]; r == nil || !r.minimized || !r.activate || r.desk || !slices.Equal(r.next, []string{"mail"}) {
+		t.Errorf("to the stage before: %+v", r)
+	}
+	if a.fg.h != 0 {
+		t.Error("the window Windows activated is still to be followed")
+	}
+	a.minimizeTo(d, []string{})
+	if r := a.queued[d]; r == nil || !r.minimized || r.activate || !r.desk || r.from != hEditor || len(r.next) != 0 {
+		t.Errorf("to the desktop: %+v", r)
+	}
+	delete(a.queued, d)
+	a.clearStages()
+	if r := a.queued[d]; r == nil || r.minimized || !r.desk || r.from != hEditor || len(r.next) != 0 {
+		t.Errorf("Win+D: %+v", r)
+	}
+}
+
+// TestLastNativeMinimizeLeavesTheDesktop: with a minimize left to Windows and
+// no stage to go back to, the keyboard does not stay in a parked window.
+func TestLastNativeMinimizeLeavesTheDesktop(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	a, d, _ := overviewApp(t)
+	d.model.Init("minimized", time.Now())
+	h := hiddenPane(t)
+	defer winapi.DestroyPane(h)
+	given := inFront(t, &h)
+	settle := func() int {
+		*given = 0
+		a.settleMinimize(hEditor, &minimizeTarget{d: d, root: hEditor, step: minimizeSettling})
+		return *given
+	}
+	if settle() != 0 {
+		t.Error("the desktop takes the foreground from a window that shows")
+	}
+	a.park.Park(h)
+	if settle() != 1 {
+		t.Error("the keyboard stays in a parked window")
+	}
+	a.take(holdOverview, nil)
+	if settle() != 0 {
+		t.Error("the desktop takes the foreground while windows are on their way")
 	}
 }
 

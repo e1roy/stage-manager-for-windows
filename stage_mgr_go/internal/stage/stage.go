@@ -26,6 +26,8 @@ type Display struct {
 	// to leave first, for the stage to fall back on when what is on it
 	// closes.
 	recent []string
+	// away lists those of recent it does not fall back on (Forget).
+	away []string
 	// keep lists the apps on the stage in the strip too, as one set in the
 	// slot it holds (see Keep): the strip is then the same list whichever
 	// app the stage is on, and no card moves for a switch.
@@ -111,6 +113,7 @@ func (d *Display) without(app string) {
 func (d *Display) Strip(present []string) [][]string {
 	d.drop(func(a string) bool { return !slices.Contains(present, a) })
 	d.recent = slices.DeleteFunc(d.recent, func(a string) bool { return !slices.Contains(present, a) })
+	d.away = slices.DeleteFunc(d.away, func(a string) bool { return !slices.Contains(present, a) })
 	var newcomers [][]string
 	seated := false
 	for _, a := range present {
@@ -168,8 +171,7 @@ func (d *Display) Switch(next []string, now time.Time) {
 			slot = d.cameFrom()
 		}
 		d.sets = slices.Insert(d.sets, slot, leaving)
-		d.recent = slices.DeleteFunc(d.recent, func(a string) bool { return slices.Contains(leaving, a) })
-		d.recent = slices.Insert(d.recent, 0, leaving...)
+		d.left(leaving)
 	}
 	d.drop(coming)
 	d.stage = slices.Clone(next)
@@ -213,11 +215,17 @@ func (d *Display) switchKept(next []string, now time.Time) {
 		}
 	}
 	if len(leaving) > 0 {
-		d.recent = slices.DeleteFunc(d.recent, func(a string) bool { return slices.Contains(leaving, a) })
-		d.recent = slices.Insert(d.recent, 0, leaving...)
+		d.left(leaving)
 	}
 	d.stage = slices.Clone(next)
 	d.changedAt = now
+}
+
+// left makes apps the last to have left the stage, which it falls back on.
+func (d *Display) left(apps []string) {
+	in := func(a string) bool { return slices.Contains(apps, a) }
+	d.recent = slices.Insert(slices.DeleteFunc(d.recent, in), 0, apps...)
+	d.away = slices.DeleteFunc(d.away, in)
 }
 
 // cameFrom is the slot of the strip the apps on the stage came from: right
@@ -303,7 +311,20 @@ func (d *Display) Leave(app string) {
 // stage, or nil: what comes back when the apps that took its place close,
 // as when the user went to them from the taskbar rather than from it.
 func (d *Display) Previous() []string {
+	return d.lastLeft(func(a string) bool { return !slices.Contains(d.away, a) })
+}
+
+// LastLeft is Previous, the apps the user put away (Forget) included: what
+// was on the stage last, whether or not it comes back by itself.
+func (d *Display) LastLeft() []string {
+	return d.lastLeft(func(string) bool { return true })
+}
+
+func (d *Display) lastLeft(counts func(app string) bool) []string {
 	for _, a := range d.recent {
+		if !counts(a) {
+			continue
+		}
 		// A kept strip holds the stage too: that is no stage to go back to.
 		if d.OnStage(a) {
 			continue
@@ -318,7 +339,11 @@ func (d *Display) Previous() []string {
 // Forget has the stage no longer fall back on apps, until they are on it and
 // leave it again: the user put them away, and did not go on from them.
 func (d *Display) Forget(apps ...string) {
-	d.recent = slices.DeleteFunc(d.recent, func(a string) bool { return slices.Contains(apps, a) })
+	for _, a := range apps {
+		if !slices.Contains(d.away, a) {
+			d.away = append(d.away, a)
+		}
+	}
 }
 
 // Split breaks the set of app in the strip into sets of one app each, in
@@ -443,15 +468,19 @@ func (d *Display) Rekey(units func(app string) []string, now time.Time) {
 			}
 		}
 	}
-	var recent []string
+	// Of apps that merge, the one to leave last tells whether they come back.
+	var recent, away []string
 	for _, a := range d.recent {
 		for _, u := range units(a) {
 			if !slices.Contains(recent, u) {
 				recent = append(recent, u)
+				if slices.Contains(d.away, a) {
+					away = append(away, u)
+				}
 			}
 		}
 	}
-	d.stage, d.sets, d.above, d.recent = stage, sets, above, recent
+	d.stage, d.sets, d.above, d.recent, d.away = stage, sets, above, recent, away
 	if len(spilled) > 0 {
 		if !d.keep {
 			at := d.cameFrom()
@@ -459,7 +488,7 @@ func (d *Display) Rekey(units func(app string) []string, now time.Time) {
 				d.sets = slices.Insert(d.sets, at+i, []string{a})
 			}
 		}
-		d.recent = slices.Insert(slices.DeleteFunc(d.recent, func(a string) bool { return slices.Contains(spilled, a) }), 0, spilled...)
+		d.left(spilled)
 	}
 	d.changedAt = now
 }

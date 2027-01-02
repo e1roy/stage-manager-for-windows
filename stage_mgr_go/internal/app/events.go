@@ -88,7 +88,7 @@ func (a *App) clearStages() {
 		return
 	}
 	for _, d := range a.stagesToClear() {
-		a.switchStage(d, nil, 0, false, false)
+		a.start(toDesktop(d))
 	}
 }
 
@@ -418,23 +418,42 @@ func (a *App) minimizeTo(d *display, next []string) {
 		a.fg.timer.Stop()
 		a.fg.timer = nil
 	}
-	r := &switchRequest{d: d, next: next, activate: len(next) > 0, minimized: true}
-	if len(next) == 0 && a.leavesFocus(d) {
-		r.focus, r.activate = winapi.ShellWindow(), true
+	r := &switchRequest{d: d, next: next, activate: true}
+	if len(next) == 0 {
+		r = toDesktop(d)
 	}
+	r.minimized = true
 	a.start(r)
 }
 
-// leavesFocus reports whether the user is in a window that goes as the stage
-// of display d empties, or in one that is parked: not on another display, nor
-// in an exception, which keep the foreground.
-func (a *App) leavesFocus(d *display) bool {
-	fg := catalog.RootOwner(winapi.Foreground())
-	if a.park.IsParked(fg) {
-		return true
+// foregroundWindow and giveForeground are Windows' own, for tests to stand in for.
+var (
+	foregroundWindow = winapi.Foreground
+	giveForeground   = winapi.Activate
+)
+
+// toDesktop is the switch that empties the stage of display d and leaves the
+// user on the desktop (deskTakes).
+func toDesktop(d *display) *switchRequest {
+	return &switchRequest{d: d, desk: true, from: catalog.RootOwner(foregroundWindow())}
+}
+
+// deskTakes hands the foreground to the desktop once a stage emptied, should
+// it be in a window that is parked: the keys would reach it where nobody sees
+// it. gone are the windows that just left, and from was in the foreground
+// when the switch was asked for, which Windows may have given to a parked
+// window. Asked only now, as the user may have gone on meanwhile: to an
+// exception, another display or a dialog of Windows, which keep it, or with
+// Alt+Tab to an app in the strip, which is to be followed.
+func (a *App) deskTakes(from winapi.HWND, gone []catalog.Window) {
+	fg := catalog.RootOwner(foregroundWindow())
+	if !a.park.IsParked(fg) {
+		return
 	}
-	w, ok := a.listed(fg)
-	return ok && a.displayOf(w) == d
+	if fg == from || slices.ContainsFunc(gone, func(w catalog.Window) bool { return w.HWND == fg }) {
+		ok := giveForeground(winapi.ShellWindow())
+		debugf("desktop takes the foreground from %x ok=%v", fg, ok)
+	}
 }
 
 // settleMinimize ends a minimize left to Windows, as Windows' own: the
@@ -463,6 +482,11 @@ func (a *App) settleMinimize(h winapi.HWND, t *minimizeTarget) {
 		debugf("minimized %x, last on the stage: back to %v", h, prev)
 		if prev != nil {
 			a.minimizeTo(t.d, prev)
+		} else if !a.busy() {
+			// None to go back to, as before the first switch: the user is on
+			// the desktop, not in a parked window. Busy, the window may be
+			// parked only until it lands.
+			a.deskTakes(catalog.RootOwner(foregroundWindow()), nil)
 		}
 		return
 	}
