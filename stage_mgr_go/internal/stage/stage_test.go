@@ -626,3 +626,22 @@ func TestMergePutsSetIntoAnother(t *testing.T) {
 		t.Fatalf("stage %v", got)
 	}
 }
+
+// An app put away is no stage to go back to, until it is on the stage and
+// left again.
+func TestForget(t *testing.T) {
+	var d Display
+	d.Init("code", t0)
+	d.Strip([]string{"code", "chrome", "mail"})
+	d.Switch([]string{"mail"}, t0)
+	d.Switch([]string{"chrome"}, t0)
+	d.Forget("mail")
+	if p, want := d.Previous(), []string{"code"}; !slices.Equal(p, want) {
+		t.Fatalf("previous %v, want %v", p, want)
+	}
+	d.Switch([]string{"mail"}, t0)
+	d.Switch([]string{"code"}, t0)
+	if p, want := d.Previous(), []string{"mail"}; !slices.Equal(p, want) {
+		t.Fatalf("previous %v once used again, want %v", p, want)
+	}
+}

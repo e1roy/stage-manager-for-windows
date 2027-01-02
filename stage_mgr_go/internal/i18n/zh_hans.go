@@ -85,6 +85,8 @@ var zhHans = Strings{
 	HideInactiveDesc:    "只有当前应用留在桌面上，其他应用收进侧边栏。关闭后侧边栏只列出它们。",
 	AutoHideSidebar:     "全屏和例外应用时自动隐藏侧边栏",
 	AutoHideSidebarDesc: "浮动侧边栏在全屏游戏或视频所在的显示器上，或被例外列表中的应用窗口压住时会自动隐藏，不会遮住应用或抢走鼠标点击。该窗口移开或不再位于前台时侧边栏会恢复。",
+	EdgeOnly:            "仅在指针移到屏幕边缘时显示",
+	EdgeOnlyDesc:        "浮动侧边栏平时始终隐藏，桌面空着时也不显示；指针移到屏幕边缘才滑出，移开后收回。",
 	ClickDesktop:        "点击桌面清空舞台",
 	ClickDesktopDesc:    "点击壁纸时，把舞台上的应用都收进侧边栏。",
 

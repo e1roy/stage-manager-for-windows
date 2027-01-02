@@ -879,6 +879,9 @@ func (sw *settingsWindow) stripPane(f form, tr *i18n.Strings) {
 		floating.row(tr.AutoHideSidebar, tr.AutoHideSidebarDesc, func() {
 			floating.toggle(&sw.s.AutoHideSidebar, tr.AutoHideSidebar)
 		})
+		floating.row(tr.EdgeOnly, tr.EdgeOnlyDesc, func() {
+			floating.toggle(&sw.s.EdgeOnly, tr.EdgeOnly)
+		})
 		f.row(tr.Width, "", func() {
 			f.slider(&sw.s.Width, settings.MinWidth, settings.MaxWidth, 0, def.Width, px, func() {
 				// Rounded now, as it is applied only once it rests.

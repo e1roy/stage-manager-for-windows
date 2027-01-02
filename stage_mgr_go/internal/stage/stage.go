@@ -315,6 +315,12 @@ func (d *Display) Previous() []string {
 	return nil
 }
 
+// Forget has the stage no longer fall back on apps, until they are on it and
+// leave it again: the user put them away, and did not go on from them.
+func (d *Display) Forget(apps ...string) {
+	d.recent = slices.DeleteFunc(d.recent, func(a string) bool { return slices.Contains(apps, a) })
+}
+
 // Split breaks the set of app in the strip into sets of one app each, in
 // its place. A kept strip (Keep) can break the stage's set too: the apps
 // stay on the stage until the next switch, which leaves each in a slot of
