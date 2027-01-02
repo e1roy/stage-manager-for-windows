@@ -2,6 +2,7 @@ package app
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -171,5 +172,32 @@ func TestWantedExceptionKey(t *testing.T) {
 	a.settings.Displays, a.quitting = nil, true
 	if k := a.wantedExceptionKey(); k != "" {
 		t.Fatalf("quitting, %q", k)
+	}
+}
+
+// TestMinimizeAllReachesTheDesktop: windows minimized one after another go
+// for good, as without Stage Manager, rather than bring each other back. A
+// strip that lists the stage too goes by the same rule.
+func TestMinimizeAllReachesTheDesktop(t *testing.T) {
+	for _, keep := range []bool{false, true} {
+		now := time.Now()
+		d := &display{}
+		d.model.Keep(keep)
+		d.model.Init("c", now)
+		d.model.Switch([]string{"b"}, now)
+		d.model.Switch([]string{"a"}, now)
+		for _, want := range []string{"b", "c", ""} {
+			next := minimizeNext(d, d.model.Stage()[0])
+			(&switchRequest{d: d, next: next, minimized: true}).commit(now)
+			if got := strings.Join(d.model.Stage(), " "); got != want {
+				t.Fatalf("keep=%v: minimizing brought %q, want %q", keep, got, want)
+			}
+		}
+		// Brought back by hand and left for another, it counts again.
+		(&switchRequest{d: d, next: []string{"a"}}).commit(now)
+		(&switchRequest{d: d, next: []string{"b"}}).commit(now)
+		if got := minimizeNext(d, "b"); !slices.Equal(got, []string{"a"}) {
+			t.Fatalf("keep=%v: minimizing brings %v, want the stage left for it", keep, got)
+		}
 	}
 }
