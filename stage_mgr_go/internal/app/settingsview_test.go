@@ -396,3 +396,129 @@ func TestSettingsEdgeOnly(t *testing.T) {
 		}
 	}
 }
+
+// stripBehind gives the settings window's App a strip, with no window of its
+// own, so it counts as showing. away puts it out of sight.
+func stripBehind(t *testing.T, sw *settingsWindow) (s *strip, away func()) {
+	t.Helper()
+	s, _, _ = testStrip(t)
+	s.a, s.visible = sw.a, true
+	sw.a.displays = []*display{s.d}
+	return s, func() { s.shown, s.holdUntil = false, time.Time{} }
+}
+
+// turnSlider clicks the track of the pane's i-th slider from the top, at a
+// part of its length.
+func turnSlider(t *testing.T, tt *ui.Tester, i int, at float32) {
+	t.Helper()
+	var sliders []ui.Rect
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RoleSlider {
+			sliders = append(sliders, info.Bounds)
+		}
+	}
+	if i >= len(sliders) {
+		t.Fatalf("no slider %d, only %d", i, len(sliders))
+	}
+	r := sliders[i]
+	tt.ClickAt(ui.Point{X: r.X + r.W*at, Y: r.Y + r.H/2})
+	tt.Frame()
+}
+
+// Setting how the strip looks brings out one that is away, even one only the
+// screen's edge brings out, and leaves a fixed one as it is. The settings of
+// when it shows, and of what a click on it does, bring nothing out.
+func TestSettingsShowStrips(t *testing.T) {
+	sw, tt := settingsTester(t, 1)
+	tr := sw.a.tr()
+	s, away := stripBehind(t, sw)
+	var rested func()
+	sw.later = func(_ time.Duration, fn func()) *time.Timer {
+		rested = fn
+		return time.NewTimer(time.Hour)
+	}
+	// turn turns a slider, which has to change the setting that value reads.
+	turn := func(name string, i int, at float32, value func(settings.Settings) float64) {
+		t.Helper()
+		old := value(sw.a.settings)
+		turnSlider(t, tt, i, at)
+		if rested != nil {
+			if s.shown {
+				t.Fatalf("the %s brought the strip out before it is applied", name)
+			}
+			rested()
+			rested = nil
+		}
+		if value(sw.a.settings) == old {
+			t.Fatalf("slider %d is not the %s, or changed nothing", i, name)
+		}
+	}
+	tilt := func(s settings.Settings) float64 { return float64(s.Tilt) }
+
+	away()
+	turn("tilt", 4, 0.2, tilt)
+	if s.shown || !s.holdUntil.IsZero() {
+		t.Fatal("a fixed strip is held out")
+	}
+	for _, label := range []string{tr.Floating, tr.AutoHideSidebar, tr.EdgeOnly} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		if s.shown {
+			t.Fatalf("%q, of when the strip shows, brought it out", label)
+		}
+	}
+	for _, label := range []string{tr.StageList, tr.MarkPrevious, tr.AllStages} {
+		away()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		if !s.shown {
+			t.Errorf("%q did not bring the strip out", label)
+		}
+	}
+	// The last three come with the stage's own card, turned on above.
+	for i, c := range []struct {
+		name  string
+		value func(settings.Settings) float64
+		shows bool
+	}{
+		{"width", func(s settings.Settings) float64 { return s.Width }, true},
+		{"spacing", func(s settings.Settings) float64 { return s.Spacing }, true},
+		{"cards' place", func(s settings.Settings) float64 { return s.CardsAt }, true},
+		{"icon size", func(s settings.Settings) float64 { return s.IconScale }, true},
+		{"tilt", tilt, true},
+		{"opacity of the stage's card", func(s settings.Settings) float64 { return s.StagedOpacity }, true},
+		{"gray of the stage's card", func(s settings.Settings) float64 { return s.StagedGray }, true},
+		{"time a click goes back", func(s settings.Settings) float64 { return s.StagedBack }, false},
+	} {
+		away()
+		turn(c.name, i, 0.8, c.value)
+		if s.shown != c.shows {
+			t.Errorf("the %s: the strip is out %v, want %v", c.name, s.shown, c.shows)
+		}
+	}
+}
+
+// Sizing the overview's panel brings out the strip it is at the bottom of;
+// sizing the button over the corner, which has a window of its own, does not.
+func TestPanelSettingsShowStrips(t *testing.T) {
+	sw, tt := settingsTester(t, 3)
+	s, away := stripBehind(t, sw)
+	sw.a.settings.Mode = settings.Floating
+	sw.load()
+	tt.Frame()
+	for i, name := range []string{"width", "height", "opacity", "blur", "corner"} {
+		away()
+		old := sw.a.settings.Clone()
+		turnSlider(t, tt, i, 0.3)
+		if sw.a.settings.Equal(old) {
+			t.Fatalf("the %s changed nothing", name)
+		}
+		if want := name != "corner"; s.shown != want {
+			t.Errorf("the %s: the strip is out %v, want %v", name, s.shown, want)
+		}
+	}
+}

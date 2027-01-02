@@ -732,3 +732,39 @@ func TestStripEdgeOnlyPoll(t *testing.T) {
 		t.Fatal("still out after the pointer left")
 	}
 }
+
+// A strip the settings bring out goes again by itself, each change giving it
+// its time anew and none cutting a longer stay short. A full-screen app
+// keeps it away.
+func TestStripPeek(t *testing.T) {
+	s, _, _ := testStrip(t)
+	s.a.settings.Mode = settings.Floating
+	s.a.settings.EdgeOnly = true
+	s.a.settings.StageList = false
+	s.visible, s.shown = true, false // no window is behind the view to show
+	m := s.d.mon.Monitor
+	away := winapi.Point{X: m.Left + 1000, Y: m.Top + 450}
+	s.peek(panelPeek)
+	until := s.holdUntil
+	s.poll(away, until.Add(-time.Millisecond))
+	if !s.shown {
+		t.Fatal("went before its time")
+	}
+	s.peek(panelPeek / 2)
+	if !s.holdUntil.Equal(until) {
+		t.Fatal("a shorter peek cut the stay short")
+	}
+	s.peek(2 * panelPeek)
+	if !s.holdUntil.After(until) {
+		t.Fatal("the next change did not give it its time anew")
+	}
+	s.poll(away, s.holdUntil)
+	if s.shown {
+		t.Fatal("still out after the peek")
+	}
+	s.d.autoHidden = true
+	s.peek(panelPeek)
+	if s.shown {
+		t.Fatal("came out over a full-screen app")
+	}
+}

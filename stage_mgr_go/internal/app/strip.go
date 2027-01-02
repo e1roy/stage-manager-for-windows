@@ -433,6 +433,19 @@ func (s *strip) holdOpen(d time.Duration) {
 	s.setShown(true)
 }
 
+// peek has a floating strip out for d, for the settings to show what they
+// change: one that only the screen's edge brings out too, as this is asked
+// for. The poll puts it away after.
+func (s *strip) peek(d time.Duration) {
+	if s.a.settings.Mode != settings.Floating {
+		return
+	}
+	if until := time.Now().Add(d); until.After(s.holdUntil) {
+		s.holdUntil = until
+	}
+	s.setShown(true)
+}
+
 func (s *strip) setClickThrough(v bool) {
 	if v == s.clickThrough {
 		return
