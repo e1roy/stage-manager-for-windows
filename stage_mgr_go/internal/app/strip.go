@@ -14,6 +14,10 @@ import (
 const (
 	edgeWidth = 2 // pixels at a display's edge that reveal a floating strip
 	autoHide  = 700 * time.Millisecond
+	// edgeHide is autoHide for a strip that only the screen's edge brings
+	// out: it was asked for, lies over the windows, and has to be gone soon
+	// after the pointer.
+	edgeHide = 500 * time.Millisecond
 	// edgeCorner is how far, in DIPs, from the ends of a display's edge the
 	// pointer there brings no strip out: it is on its way to what is in the
 	// corner, Start or the menu of a maximized window.
@@ -274,7 +278,10 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 			s.edgeSince = time.Time{}
 			// A window dragged over a strip that is out keeps it out,
 			// for the window to be dropped in.
-			if inside || onList || s.shown && s.a.drag != nil && s.rect.Contains(cur) {
+			// Between two cards the pointer is still at them, which
+			// matters to a strip as quick to leave as an edge-only one.
+			between := s.shown && s.edgeOnly() && s.cardBand().Contains(cur)
+			if inside || onList || between || s.shown && s.a.drag != nil && s.rect.Contains(cur) {
 				s.lastInside = now
 			}
 		}
@@ -283,8 +290,7 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 		if c := s.a.cardDrag; c != nil && c.aim == aimMove && c.to == s.d {
 			s.lastInside = now
 		}
-		want := now.Sub(s.lastInside) < autoHide || now.Before(s.holdUntil) || s.dragging ||
-			(!s.d.covered && s.d.waiting() > 0 && s.a.ready)
+		want := now.Sub(s.lastInside) < s.lingers() || now.Before(s.holdUntil) || s.dragging || s.restsOut()
 		s.setShown(want)
 		// The window hides only once the slide has stopped. Hidden while
 		// it still moves, the window keeps the frame it asked for waiting
@@ -390,7 +396,34 @@ func (a *App) redrawFronts() {
 	}
 }
 
+// edgeOnly reports whether only the pointer at the screen's edge brings the
+// strip out.
+func (s *strip) edgeOnly() bool {
+	return s.a.settings.Mode == settings.Floating && s.a.settings.EdgeOnly
+}
+
+// lingers is how long the strip stays out once the pointer has left it.
+func (s *strip) lingers() time.Duration {
+	if s.edgeOnly() {
+		return edgeHide
+	}
+	return autoHide
+}
+
+// restsOut reports whether a floating strip shows with no pointer on it:
+// while it has cards, and no window covers them.
+func (s *strip) restsOut() bool {
+	return !s.edgeOnly() && !s.d.covered && s.d.waiting() > 0 && s.a.ready
+}
+
+// holdOpen has the strip out for d, for windows to be seen landing in it. One
+// that only the screen's edge brings out stays hidden if it is: a switch made
+// elsewhere, with Alt+Tab say, would bring it out unasked. The windows fade
+// where they are then, as they do where there is no strip.
 func (s *strip) holdOpen(d time.Duration) {
+	if s.edgeOnly() && !s.shown {
+		return
+	}
 	now := time.Now()
 	s.holdUntil = now.Add(d)
 	s.lastInside = now
